@@ -217,7 +217,7 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
         self._state = {}
         # The heat source to use the next time the zone is set to heat or auto
         self._heat_source: str | None = None
-        self._sending_heat_source = False
+        self._heat_sources_sending = 0
         # Availability is tracked separately from _state so a transient poll
         # failure (missed advertisement, GATT timeout) surfaces as
         # "unavailable" rather than collapsing the entity to hvac_mode=off /
@@ -418,7 +418,7 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
 
     def _remember_heat_source(self) -> None:
         """Keep the heat source, because other modes do not report it."""
-        if self._sending_heat_source:
+        if self._heat_sources_sending:
             # This status was read before the new choice reached the thermostat
             return
         source = MODE_TO_HEAT_SOURCE.get(self._state.get("mode_num"))
@@ -557,11 +557,11 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
                     f"{preset_mode} is not available in {hvac_mode} mode"
                 )
             self._heat_source = preset_mode
-            self._sending_heat_source = True
+            self._heat_sources_sending += 1
             try:
                 await self.async_set_hvac_mode(hvac_mode)
             finally:
-                self._sending_heat_source = False
+                self._heat_sources_sending -= 1
         else:
             self._heat_source = preset_mode
         self.async_write_ha_state()

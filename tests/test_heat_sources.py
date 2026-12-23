@@ -1,6 +1,7 @@
 """Heat sources are presets that Heat and Auto both use."""
 
 import asyncio
+from unittest.mock import MagicMock
 
 import pytest
 from homeassistant.core import State
@@ -12,7 +13,7 @@ try:
 except ModuleNotFoundError:  # Home Assistant versions before that package
     from pytest_homeassistant_custom_component.common import mock_restore_cache
 
-from .conftest import DOMAIN, zone_status
+from .conftest import DOMAIN, MAC, zone_status
 
 
 def _config(*modes):
@@ -208,4 +209,43 @@ async def test_slow_poll_does_not_undo_a_choice(hass, thermostat, zone, monkeypa
 
     monkeypatch.setattr(data, "fetch_zone_configs", _choose_meanwhile)
     await async_update_entity(hass, entity)
+    assert hass.states.get(entity).attributes["preset_mode"] == "Heat Pump"
+
+
+async def test_poll_between_two_choices_keeps_the_last(hass, thermostat, zone, monkeypatch):
+    """A poll after the first of two overlapping writes keeps the second choice."""
+    entity = await zone(0, 2, 4, 5, 10, 11, now=5)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    data = hass.data[DOMAIN][entry.entry_id]["data"]
+    finish = [asyncio.Event(), asyncio.Event()]
+    started = []
+
+    send_command = data.send_command
+
+    async def _send(*args):
+        started.append(True)
+        await finish[len(started) - 1].wait()
+        return await send_command(*args)
+
+    async def _choose(preset):
+        await _call(hass, "set_preset_mode", entity, preset_mode=preset)
+
+    monkeypatch.setattr(data, "send_command", _send)
+    first = hass.async_create_task(_choose("Furnace"))
+    while len(started) < 1:
+        await asyncio.sleep(0)
+    second = hass.async_create_task(_choose("Heat Pump"))
+    while len(started) < 2:
+        await asyncio.sleep(0)
+
+    finish[0].set()
+    await first
+    thermostat.status["Z_sts"]["0"] = zone_status(mode=4)
+    await data.get_zone_status(hass, MagicMock(address=MAC), 0)
+    assert hass.states.get(entity).attributes["preset_mode"] == "Heat Pump"
+
+    # Home Assistant polls again after the second call
+    thermostat.status["Z_sts"]["0"] = zone_status(mode=5)
+    finish[1].set()
+    await second
     assert hass.states.get(entity).attributes["preset_mode"] == "Heat Pump"
