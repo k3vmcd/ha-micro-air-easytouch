@@ -105,6 +105,18 @@ Your Bluetooth adapter or proxy must support active connections, see Requirement
 **Home Assistant loses connection while using the mobile app**
 This is expected. BLE devices only support one active connection at a time, so Home Assistant and the manufacturer's app can't both be connected simultaneously.
 
+## Development
+
+The tests run the integration in Home Assistant against a simulated thermostat, so they need no hardware. With [uv](https://docs.astral.sh/uv/) installed:
+
+```shell
+scripts/test          # newest Home Assistant release
+scripts/test beta     # newest beta
+scripts/test oldest   # the minimum version in hacs.json
+```
+
+The same checks run on every pull request, and weekly against new Home Assistant versions.
+
 ## Support
 
 - Questions: [GitHub Discussions](https://github.com/k3vmcd/ha-micro-air-easytouch/discussions)
