@@ -1,11 +1,13 @@
 """Heat sources are presets that Heat and Auto both use."""
 
+import asyncio
+
 import pytest
 from homeassistant.core import State
 from homeassistant.exceptions import ServiceValidationError
 from pytest_homeassistant_custom_component.common import mock_restore_cache
 
-from .conftest import zone_status
+from .conftest import DOMAIN, zone_status
 
 
 def _config(*modes):
@@ -165,3 +167,22 @@ async def test_known_source_is_kept_without_a_configuration(
     else:
         await _call(hass, "set_hvac_mode", entity, hvac_mode=hvac_mode)
         assert thermostat.changes == [{"zone": 0, "mode": sent, "power": 1}]
+
+
+async def test_poll_does_not_undo_a_choice_being_sent(hass, thermostat, zone):
+    """A status read just before the command still has the previous source."""
+    entity = await zone(0, 2, 4, 5, 10, 11, now=4)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    data = hass.data[DOMAIN][entry.entry_id]["data"]
+    async with data.lock:
+        choice = hass.async_create_task(
+            _call(hass, "set_preset_mode", entity, preset_mode="Heat Pump")
+        )
+        await asyncio.sleep(0.01)
+        data._notify_callbacks()
+        auto = hass.async_create_task(
+            _call(hass, "set_hvac_mode", entity, hvac_mode="auto")
+        )
+        await asyncio.sleep(0.01)
+    await asyncio.gather(choice, auto)
+    assert [change["mode"] for change in thermostat.changes] == [5, 10]
