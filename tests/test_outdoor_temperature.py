@@ -31,6 +31,9 @@ async def test_reading(
     await setup_integration()
     state = hass.states.get(entity_id("sensor", "outdoor_temperature"))
     assert float(state.state) == float(expected)
+    assert state.name.endswith("Outdoor temperature")
+    indoor = hass.states.get(entity_id("sensor", "current_temperature"))
+    assert indoor.name.endswith("Current Temperature")
 
 
 async def test_added_when_a_reading_arrives(

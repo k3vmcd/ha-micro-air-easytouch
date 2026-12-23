@@ -64,7 +64,7 @@ class MicroAirEasyTouchTemperatureSensor(SensorEntity):
         self._data = data
         self._mac_address = mac_address
         self._attr_unique_id = f"microaireasytouch_{mac_address}_current_temperature"
-        self._attr_name = "Current Temperature"
+        self._attr_translation_key = "current_temperature"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, f"MicroAirEasyTouch_{mac_address}")},
             name=f"EasyTouch {mac_address}",
@@ -101,7 +101,7 @@ class MicroAirEasyTouchOutdoorSensor(MicroAirEasyTouchTemperatureSensor):
         """Initialize the outdoor temperature sensor."""
         super().__init__(data, mac_address)
         self._attr_unique_id = f"microaireasytouch_{mac_address}_outdoor_temperature"
-        self._attr_name = "Outdoor Temperature"
+        self._attr_translation_key = "outdoor_temperature"
 
     @property
     def available(self) -> bool:
