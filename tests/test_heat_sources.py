@@ -5,12 +5,15 @@ import asyncio
 import pytest
 from homeassistant.core import State
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import restore_state
 from homeassistant.helpers.entity_component import async_update_entity
 
 try:
-    from pytest_homeassistant.common import mock_restore_cache
+    from pytest_homeassistant.common import mock_restore_cache_with_extra_data
 except ModuleNotFoundError:  # Home Assistant versions before that package
-    from pytest_homeassistant_custom_component.common import mock_restore_cache
+    from pytest_homeassistant_custom_component.common import (
+        mock_restore_cache_with_extra_data,
+    )
 
 from .conftest import DOMAIN, zone_status
 
@@ -112,10 +115,24 @@ async def test_source_not_available_in_auto(hass, thermostat, zone):
 
 
 async def test_choice_survives_a_restart(hass, thermostat, zone):
-    """The source is restored, since the thermostat does not report it."""
+    """The source is restored, even if Home Assistant stopped while out of range."""
     entity = "climate.easytouch_zone_0_zone_0"
-    mock_restore_cache(hass, [State(entity, "cool", {"preset_mode": "Heat Pump"})])
     assert await zone(0, 2, 4, 5) == entity
+    await _call(hass, "set_preset_mode", entity, preset_mode="Heat Pump")
+    hass.states.async_set(entity, "unavailable")
+    stored = next(
+        state
+        for state in restore_state.async_get(hass).async_get_stored_states()
+        if state.state.entity_id == entity
+    )
+    assert stored.state.state == "unavailable"
+    saved = stored.extra_data.as_dict()
+
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    mock_restore_cache_with_extra_data(hass, [(State(entity, "unavailable"), saved)])
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
     await _call(hass, "set_hvac_mode", entity, hvac_mode="heat")
     assert thermostat.changes[-1]["mode"] == 5
 

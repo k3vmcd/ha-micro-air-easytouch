@@ -7,7 +7,6 @@ from typing import Any
 
 from homeassistant.components.bluetooth import async_ble_device_from_address
 from homeassistant.components.climate import (
-    ATTR_PRESET_MODE,
     ClimateEntity,
     ClimateEntityFeature,
     HVACAction,
@@ -20,7 +19,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.helpers.restore_state import RestoredExtraData, RestoreEntity
 
 from .const import DOMAIN
 from .micro_air_easytouch.const import (
@@ -256,10 +255,15 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
             self._attr_available = True
             self.schedule_update_ha_state()
 
+    @property
+    def extra_restore_state_data(self) -> RestoredExtraData:
+        """Save the heat source, which the state lacks while unavailable."""
+        return RestoredExtraData({"heat_source": self._heat_source})
+
     async def async_added_to_hass(self) -> None:
         """Register callback for shared device state updates."""
-        if last_state := await self.async_get_last_state():
-            source = last_state.attributes.get(ATTR_PRESET_MODE)
+        if last_data := await self.async_get_last_extra_data():
+            source = last_data.as_dict().get("heat_source")
             if source in HEAT_SOURCES:
                 self._heat_source = source
         self._data.register_callback(self._handle_data_update)
