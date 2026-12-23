@@ -169,8 +169,13 @@ class MicroAirEasyTouchSwitch(SwitchEntity):
                 translation_key="command_failed",
                 translation_placeholders={"address": self._mac_address},
             )
-        if self.entity_description.flag == SYSTEM_FLAG_POWER:
+        state, flag = self._data.current_state, self.entity_description.flag
+        if (flags := state.get("system_flags")) is not None:
+            state["system_flags"] = flags | flag if on else flags & ~flag
+        if flag == SYSTEM_FLAG_POWER:
             # A setpoint sent before the next poll must not undo this
-            self._data.current_state["system_power"] = on
+            state["system_power"] = on
+            # Every zone shows as off, or in its own mode again, right away
+            self._data._notify_callbacks()
         self._attr_is_on = on
         self.async_write_ha_state()

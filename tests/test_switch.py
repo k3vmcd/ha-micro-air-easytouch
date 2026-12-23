@@ -141,3 +141,23 @@ async def test_setpoint_right_after_power_off_keeps_it_off(
         blocking=True,
     )
     assert thermostat.changes == [{"zone": 0, "cool_sp": 74}]
+
+
+async def test_zones_follow_system_power_right_away(
+    hass, thermostat, setup_integration, entity_id
+):
+    """The zones show the new system power without waiting for the next poll."""
+    await setup_integration()
+    power = {"entity_id": entity_id("switch", "system_power")}
+    zones = [entity_id("climate", f"climate_zone_{zone}") for zone in (0, 1)]
+    before = [hass.states.get(zone).state for zone in zones]
+    assert "cool" in before
+
+    await hass.services.async_call("switch", "turn_off", power, blocking=True)
+    await hass.async_block_till_done()
+    assert [hass.states.get(zone).state for zone in zones] == ["off", "off"]
+    assert hass.states.get(power["entity_id"]).state == "off"
+
+    await hass.services.async_call("switch", "turn_on", power, blocking=True)
+    await hass.async_block_till_done()
+    assert [hass.states.get(zone).state for zone in zones] == before
