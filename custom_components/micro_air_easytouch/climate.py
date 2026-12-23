@@ -240,11 +240,16 @@ class MicroAirEasyTouchClimate(ClimateEntity):
         """Refresh this zone's state when the shared device state changes.
 
         Called whenever any zone entity (or the initial zone probe)
-        successfully fetches full device status, so every zone stays in sync
-        from a single BLE transaction.
+        successfully fetches full device status, or finds that the thermostat
+        does not answer, so every zone stays in sync from a single BLE
+        transaction.
         """
+        if not self._data.available:
+            self._attr_available = False
+            self.schedule_update_ha_state()
+            return
         full_data = self._data.current_state
-        if full_data and self._zone in full_data.get("zones", {}):
+        if self._zone in full_data.get("zones", {}):
             self._state = full_data["zones"][self._zone]
             self._attr_available = True
         if full_data:
@@ -272,6 +277,7 @@ class MicroAirEasyTouchClimate(ClimateEntity):
         ble_device = async_ble_device_from_address(self.hass, self._mac_address)
         if not ble_device:
             _LOGGER.debug("BLE device not currently visible: %s", self._mac_address)
+            self._data.mark_unavailable()
             self._attr_available = False
             self.async_write_ha_state()
             return
