@@ -260,6 +260,8 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         hr_status["system_flags"] = system_flags
         # Only firmware with home and away settings reports this key
         hr_status["supports_away"] = "hA" in status
+        if system_flags is not None:
+            hr_status["system_power"] = bool(system_flags & SYSTEM_FLAG_POWER)
 
         # Detect available zones and process each one
         available_zones = []
@@ -295,9 +297,6 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                 zone_status["heat_fan_mode_num"] = info[11]  # Fan setting in heat mode
                 zone_status["facePlateTemperature"] = info[12]
                 zone_status["current_mode_num"] = info[15]
-
-                if system_flags is not None:
-                    zone_status["system_power"] = bool(system_flags & SYSTEM_FLAG_POWER)
 
                 # Map modes
                 if zone_status["current_mode_num"] in modes:

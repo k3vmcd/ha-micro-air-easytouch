@@ -250,6 +250,8 @@ class MicroAirEasyTouchClimate(ClimateEntity):
         if self._zone in full_data.get("zones", {}):
             self._state = full_data["zones"][self._zone]
             self._attr_available = True
+        if full_data:
+            # System power can change even if this zone is missing
             self.schedule_update_ha_state()
 
     async def async_added_to_hass(self) -> None:
@@ -338,7 +340,7 @@ class MicroAirEasyTouchClimate(ClimateEntity):
     @property
     def hvac_mode(self) -> HVACMode:
         """Return hvac operation mode."""
-        if self._state.get("system_power") is False:
+        if self._data.current_state.get("system_power") is False:
             # The whole system is off, so the zone's own mode is not running.
             return HVACMode.OFF
         return self._zone_mode
