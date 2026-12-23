@@ -103,8 +103,8 @@ Pairs well with an automation that updates location from a `device_tracker` or `
 
 ## Troubleshooting
 
-**"The thermostat did not answer" during setup**
-Use the same email and password you use to log in to the Micro-Air mobile app, with the same upper and lower case. There is no separate password for this integration. The thermostat doesn't say when a password is wrong, so also close the app on every phone and check the Bluetooth range.
+**Setup finishes, but the thermostat stays unavailable**
+Use the same email and password you use to log in to the Micro-Air mobile app, with the same upper and lower case. There is no separate password for this integration. The thermostat doesn't say when a password is wrong, so also close the app on every phone and check the Bluetooth range. To change the password, delete the thermostat in **Settings > Devices & services** and add it again.
 
 **"Invalid auth" during setup**
 Version 0.3.0 and older always show this when you choose **Add Integration**, even with the right password. Update, or set up the thermostat from its discovery notification instead.
@@ -130,7 +130,7 @@ scripts/test oldest   # the minimum version in hacs.json
 
 The same checks run on every pull request, and weekly against new Home Assistant versions. [AGENTS.md](AGENTS.md) explains the protocol and the rules for changes.
 
-To release, run [Prepare a release](https://github.com/k3vmcd/ha-micro-air-easytouch/actions/workflows/release.yaml) with a version, and then check and publish the draft it creates. A version such as `0.4.0b1` makes a pre-release.
+To release, run [Prepare a release](https://github.com/k3vmcd/ha-micro-air-easytouch/actions/workflows/release.yaml), and then check and publish the draft it creates. It chooses the version: 0.4.0 after 0.3.0, or 0.4.0b1 for a pre-release. Type a version only to use another one, such as 0.4.1 for a small fix.
 
 ## Support
 
