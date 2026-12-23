@@ -350,13 +350,15 @@ class MicroAirEasyTouchClimate(ClimateEntity):
         """Return the highest setpoint."""
         return self._limits[1]
 
-    def _check_range(self, name: str, value: float, limits: str) -> None:
+    def _check_range(self, name: str, value: float) -> None:
         """Raise if one end of an auto range is outside its own limits."""
         config = self._data.zone_configs.get(self._zone, {})
-        low, high = config.get(limits, (value, value))
+        low, high = config.get(f"{name}_limits", (value, value))
         if not low <= value <= high:
             raise ServiceValidationError(
-                f"The {name} setpoint must be between {low} and {high} °F"
+                translation_domain=DOMAIN,
+                translation_key=f"{name}_setpoint_out_of_range",
+                translation_placeholders={"low": str(low), "high": str(high)},
             )
 
     @property
@@ -437,8 +439,8 @@ class MicroAirEasyTouchClimate(ClimateEntity):
         elif "target_temp_high" in kwargs and "target_temp_low" in kwargs:
             changes["autoCool_sp"] = round(kwargs["target_temp_high"])
             changes["autoHeat_sp"] = round(kwargs["target_temp_low"])
-            self._check_range("cooling", changes["autoCool_sp"], "cool_limits")
-            self._check_range("heating", changes["autoHeat_sp"], "heat_limits")
+            self._check_range("cool", changes["autoCool_sp"])
+            self._check_range("heat", changes["autoHeat_sp"])
 
         if changes:
             message = {"Type": "Change", "Changes": changes}

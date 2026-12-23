@@ -87,8 +87,8 @@ def retry_authentication(retries=3, delay=1):
 def parse_zone_config(payload: bytes | None, zone: int) -> dict | None:
     """Parse a "Get Config" response, or return None if it is not one.
 
-    A zone that is not installed answers without any details, which gives an
-    empty configuration.
+    A zone that is not installed answers without any details, which gives a
+    configuration without limits or modes.
     """
     try:
         response = json.loads(payload or b"")
@@ -99,7 +99,8 @@ def parse_zone_config(payload: bytes | None, zone: int) -> dict | None:
             config = json.loads(config)
         if config["Zone"] != zone:
             return None
-        parsed = {}
+        # The reply itself is only for diagnostics
+        parsed = {"reply": config}
         limits = config.get("SPL", [])
         if len(limits) == 4 and limits[0] < limits[1] and limits[2] < limits[3]:
             parsed["cool_limits"] = tuple(limits[:2])
