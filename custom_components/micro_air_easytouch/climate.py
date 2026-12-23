@@ -7,6 +7,7 @@ from typing import Any
 
 from homeassistant.components.bluetooth import async_ble_device_from_address
 from homeassistant.components.climate import (
+    ATTR_HVAC_MODE,
     ClimateEntity,
     ClimateEntityFeature,
     HVACAction,
@@ -445,21 +446,42 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
         return ["off", "low", "high", "auto"]
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
-        """Set new target temperature."""
+        """Set new target temperature, and the mode if one is given."""
+        hvac_mode = kwargs.get(ATTR_HVAC_MODE)
+        if hvac_mode is not None and hvac_mode not in self.hvac_modes:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="mode_not_available",
+                translation_placeholders={"mode": hvac_mode},
+            )
+        if hvac_mode == HVACMode.OFF:
+            # Off has no target temperature to change
+            await self.async_set_hvac_mode(hvac_mode)
+            return
+
         ble_device = async_ble_device_from_address(self.hass, self._mac_address)
         if not ble_device:
             _LOGGER.error("Could not find BLE device")
             return
 
         changes = {}
+        if hvac_mode is None:
+            hvac_mode = self._zone_mode
+        else:
+            changes["mode"] = HA_MODE_TO_EASY_MODE[hvac_mode]
         if ATTR_TEMPERATURE in kwargs:
             temp = round(kwargs[ATTR_TEMPERATURE])
-            if self._zone_mode == HVACMode.COOL:
+            if hvac_mode == HVACMode.COOL:
                 changes["cool_sp"] = temp
-            elif self._zone_mode == HVACMode.HEAT:
+            elif hvac_mode == HVACMode.HEAT:
                 changes["heat_sp"] = temp
-            elif self._zone_mode == HVACMode.DRY:
+            elif hvac_mode == HVACMode.DRY:
                 changes["dry_sp"] = temp
+            # Home Assistant only checked the range of the current mode
+            if hvac_mode in (HVACMode.COOL, HVACMode.DRY):
+                self._check_range("cool", temp)
+            elif hvac_mode == HVACMode.HEAT:
+                self._check_range("heat", temp)
         elif "target_temp_high" in kwargs and "target_temp_low" in kwargs:
             changes["autoCool_sp"] = round(kwargs["target_temp_high"])
             changes["autoHeat_sp"] = round(kwargs["target_temp_low"])
@@ -470,9 +492,12 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
             _LOGGER.debug("Zone %s has no setpoint to change", self._zone)
             return
         target = {"zone": self._zone}
-        if self._data.current_state.get("system_power") is not False:
+        if (
+            "mode" in changes
+            or self._data.current_state.get("system_power") is not False
+        ):
             # "power" is system-wide, so it is left out while the system is off:
-            # changing a setpoint must not switch every zone on.
+            # changing only a setpoint must not switch every zone on.
             target["power"] = 1
         message = {"Type": "Change", "Changes": target | changes}
         await self._data.send_command(self.hass, ble_device, message)

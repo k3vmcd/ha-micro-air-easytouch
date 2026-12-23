@@ -55,6 +55,9 @@
     "heat_setpoint_out_of_range": {
       "message": "The heating setpoint must be between {low} and {high} °F."
     },
+    "mode_not_available": {
+      "message": "{mode} mode is not available on this thermostat."
+    },
     "last_mode_unknown": {
       "message": "The zone's last mode is not known yet. Choose a mode instead."
     }
