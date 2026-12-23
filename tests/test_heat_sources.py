@@ -5,6 +5,7 @@ import asyncio
 import pytest
 from homeassistant.core import State
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers.entity_component import async_update_entity
 from pytest_homeassistant_custom_component.common import mock_restore_cache
 
 from .conftest import DOMAIN, zone_status
@@ -186,3 +187,21 @@ async def test_poll_does_not_undo_a_choice_being_sent(hass, thermostat, zone):
         await asyncio.sleep(0.01)
     await asyncio.gather(choice, auto)
     assert [change["mode"] for change in thermostat.changes] == [5, 10]
+
+
+async def test_slow_poll_does_not_undo_a_choice(hass, thermostat, zone, monkeypatch):
+    """A choice made while a poll reads the configuration is kept."""
+    entity = await zone(0, 2, 4, 5, 10, 11, now=4)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    data = hass.data[DOMAIN][entry.entry_id]["data"]
+    seen = []
+
+    async def _choose_meanwhile(*_args):
+        if not seen:
+            seen.append(True)
+            thermostat.status["Z_sts"]["0"] = zone_status(mode=5)
+            await _call(hass, "set_preset_mode", entity, preset_mode="Heat Pump")
+
+    monkeypatch.setattr(data, "fetch_zone_configs", _choose_meanwhile)
+    await async_update_entity(hass, entity)
+    assert hass.states.get(entity).attributes["preset_mode"] == "Heat Pump"

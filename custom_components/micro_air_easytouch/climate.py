@@ -290,7 +290,6 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
                 self.hass, ble_device, self._zone, max_age=STATE_MAX_AGE_SECONDS
             )
             if full_data:
-                await self._data.fetch_zone_configs(self.hass, ble_device)
                 # Get zone-specific data
                 if self._zone in full_data.get("zones", {}):
                     self._state = full_data["zones"][self._zone]
@@ -300,6 +299,8 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
                 self._remember_heat_source()
                 self._attr_available = True
                 _LOGGER.debug("State fetched for zone %s: %s", self._zone, self._state)
+                # Last, because a command can run meanwhile and outdate this status
+                await self._data.fetch_zone_configs(self.hass, ble_device)
             else:
                 _LOGGER.debug("Failed to fetch status for zone %s", self._zone)
                 self._attr_available = False
