@@ -1,0 +1,74 @@
+# Finds out when a new Home Assistant version, or a new hassfest or HACS rule,
+# breaks the integration.
+#
+# GitHub turns scheduled workflows off after 60 days without activity in the
+# repository. Keep the schedule out of checks.yaml, so that pull requests are
+# still checked when that happens.
+name: Weekly
+
+on:
+  schedule:
+    - cron: "17 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Tests (${{ matrix.homeassistant }} Home Assistant)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        homeassistant: [newest, beta]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - run: scripts/test ${{ matrix.homeassistant }}
+
+  hassfest:
+    name: Home Assistant validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: home-assistant/actions/hassfest@master
+
+  hacs:
+    name: HACS validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: hacs/action@main
+        with:
+          category: integration
+
+  report:
+    name: Report a failure
+    if: failure()
+    needs: [tests, hassfest, hacs]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: The weekly check against new Home Assistant versions fails
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Open an issue, unless one is open
+        run: |
+          open=$(gh issue list --state open --limit 500 --json title \
+            --jq '[.[] | select(.title == env.TITLE)] | length')
+          if [ "$open" = 0 ]; then
+            gh issue create --title "$TITLE" --body "See the failed jobs in $RUN"
+          fi
