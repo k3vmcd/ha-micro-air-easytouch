@@ -22,7 +22,7 @@ from sensor_state_data import SensorDeviceClass, SensorUpdate, Units
 from sensor_state_data.enum import StrEnum
 
 from ..const import DOMAIN
-from .const import UUIDS
+from .const import SYSTEM_FLAG_POWER, UUIDS
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -111,6 +111,8 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         self.current_state: dict = {}
         self._last_status_time: float = 0.0
         self._update_callbacks: list[Callable[[], None]] = []
+        # Every zone seen so far. A single status can miss one.
+        self.known_zones: set[int] = set()
         # Serializes all BLE transactions (poll + commands) for this device
         # across every zone's climate entity, since they all share this one
         # data instance but the physical thermostat only accepts one BLE
@@ -221,6 +223,7 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
             return {"available_zones": [0], "zones": {0: {}}}
 
         param = status.get("PRM", [])
+        system_flags = param[1] if len(param) > 1 else None
         modes = {
             0: "off",
             5: "heat_on",
@@ -243,6 +246,8 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         hr_status = {}
         hr_status["SN"] = status.get("SN", "Unknown")
         hr_status["ALL"] = status
+        if system_flags is not None:
+            hr_status["system_power"] = bool(system_flags & SYSTEM_FLAG_POWER)
 
         # Detect available zones and process each one
         available_zones = []
@@ -281,11 +286,6 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                 # The same value as separate bits. Others in it qualify these.
                 zone_status["cooling"] = bool(info[15] & 0x02)
                 zone_status["heating"] = bool(info[15] & 0x04)
-
-                if 7 in param:
-                    zone_status["off"] = True
-                if 15 in param:
-                    zone_status["on"] = True
 
                 # Map modes
                 if zone_status["current_mode_num"] in modes:
@@ -591,6 +591,12 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                         # Only accept payloads that contain usable zone data so
                         # a transient bad read never wipes the last known state.
                         if decrypted and any(decrypted.get("zones", {}).values()):
+                            # Every listed zone, also one without a usable reading
+                            self.known_zones.update(
+                                int(zone)
+                                for zone in decrypted["ALL"]["Z_sts"]
+                                if zone.isdigit()
+                            )
                             self.current_state = decrypted
                             self._last_status_time = time.monotonic()
                             self._notify_callbacks()
