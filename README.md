@@ -19,6 +19,7 @@ Core:
 - Fan modes: Off, Low, High, Auto (where supported by the current HVAC mode)
 
 Additional:
+- Fault sensor per zone, with the fault's name in its `fault` attribute (for example "No AC power" or "Freeze detected")
 - Reboot button for the thermostat
 - System power switch that turns every zone off or back on at once
 - Schedule switch, so the thermostat's own schedule does not override your automations

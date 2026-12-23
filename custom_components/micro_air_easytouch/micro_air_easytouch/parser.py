@@ -294,6 +294,7 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                 zone_status["cool_fan_mode_num"] = info[7]  # Fan setting in cool mode
                 zone_status["auto_fan_mode_num"] = info[9]  # Fan setting in auto mode
                 zone_status["mode_num"] = info[10]
+                zone_status["fault_num"] = info[14]
                 zone_status["heat_fan_mode_num"] = info[11]  # Fan setting in heat mode
                 zone_status["facePlateTemperature"] = info[12]
                 zone_status["current_mode_num"] = info[15]
