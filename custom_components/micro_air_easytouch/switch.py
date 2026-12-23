@@ -161,5 +161,8 @@ class MicroAirEasyTouchSwitch(SwitchEntity):
             raise HomeAssistantError(
                 f"Could not reach the thermostat to change {self.entity_description.name}"
             )
+        if self.entity_description.flag == SYSTEM_FLAG_POWER:
+            # A setpoint sent before the next poll must not undo this
+            self._data.current_state["system_power"] = on
         self._attr_is_on = on
         self.async_write_ha_state()

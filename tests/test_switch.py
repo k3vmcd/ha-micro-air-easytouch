@@ -118,3 +118,24 @@ async def test_unknown_without_flags(
     del thermostat.status["PRM"]
     await refresh(entry)
     assert hass.states.get(switch).state == "unknown"
+
+
+async def test_setpoint_right_after_power_off_keeps_it_off(
+    hass, thermostat, setup_integration, entity_id
+):
+    """The thermostat's last status still says that the system is on."""
+    await setup_integration()
+    await hass.services.async_call(
+        "switch",
+        "turn_off",
+        {"entity_id": entity_id("switch", "system_power")},
+        blocking=True,
+    )
+    thermostat.sent.clear()
+    await hass.services.async_call(
+        "climate",
+        "set_temperature",
+        {"entity_id": entity_id("climate", "climate_zone_0"), "temperature": 74},
+        blocking=True,
+    )
+    assert thermostat.changes == [{"zone": 0, "cool_sp": 74}]
