@@ -11,6 +11,8 @@ UUIDS = {
 
 # Device-wide flags in the second value of the status "PRM" array
 SYSTEM_FLAG_POWER = 0x08
+SYSTEM_FLAG_SCHEDULE = 0x10
+SYSTEM_FLAG_AWAY = 0x40
 
 # Map EasyTouch modes to Home Assistant HVAC modes
 HA_MODE_TO_EASY_MODE = {
