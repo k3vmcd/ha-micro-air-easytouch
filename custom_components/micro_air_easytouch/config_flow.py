@@ -113,6 +113,9 @@ class MicroAirEasyTouchConfigFlow(ConfigFlow, domain=DOMAIN):
         except TimeoutError:
             _LOGGER.debug("The thermostat did not answer in time: %s", self._address)
             status = None
+        finally:
+            # The thermostat accepts one connection, and setup needs it next
+            await data.disconnect()
         return None if status else "no_answer"
 
     async def async_step_user(

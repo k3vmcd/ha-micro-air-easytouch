@@ -57,3 +57,14 @@ async def test_diagnostics_without_status(hass, setup_integration) -> None:
     assert diagnostics["bluetooth"]["connectable"] is False
     assert diagnostics["seconds_since_last_status"] is None
     assert diagnostics["status"] == {}
+
+
+async def test_diagnostics_unloaded(hass, setup_integration) -> None:
+    """The download also works while the entry is not loaded."""
+    entry = await setup_integration()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+    with patch(f"{PACKAGE}.diagnostics.async_last_service_info", return_value=None):
+        diagnostics = await async_get_config_entry_diagnostics(hass, entry)
+
+    assert diagnostics["status"] == {}

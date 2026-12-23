@@ -121,6 +121,25 @@ async def test_slow_thermostat(hass) -> None:
     assert result["errors"] == {"base": "no_answer"}
 
 
+async def test_releases_the_connection(hass) -> None:
+    """Trying the login leaves no connection open, whether it works or not."""
+    clients = []
+
+    async def read(data, *_args, **_kwargs) -> bytes | None:
+        # The real method reconnects to read, and leaves that connection open
+        client = MagicMock(is_connected=True, disconnect=AsyncMock())
+        data._client = client
+        clients.append(client)
+        return None
+
+    result = await start_discovered(hass)
+    with patch(f"{PARSER}._read_gatt_with_retry", read):
+        await hass.config_entries.flow.async_configure(result["flow_id"], LOGIN)
+
+    (client,) = clients
+    client.disconnect.assert_awaited_once()
+
+
 async def test_out_of_range(hass, bluetooth) -> None:
     """A thermostat out of range has its own message."""
     result = await start_discovered(hass)

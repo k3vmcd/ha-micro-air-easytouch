@@ -12,20 +12,29 @@ if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(b[0-9]+)?$ ]]; then
   exit 2
 fi
 tag="v$version"
-if [ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
-  echo "$tag already exists. Choose the next version." >&2
+if gh release view "$tag" >/dev/null 2>&1; then
+  echo "$tag already has a release or a draft. Choose the next version." >&2
   exit 1
 fi
 
 manifest=custom_components/micro_air_easytouch/manifest.json
-sed -i "s/\"version\": \"0.0.0\"/\"version\": \"$version\"/" "$manifest"
-grep -q "\"version\": \"$version\"" "$manifest"
+if [ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
+  # An earlier run stopped between the tag and the draft
+  git fetch --quiet --depth 1 origin "refs/tags/$tag"
+  if ! git show "FETCH_HEAD:$manifest" | grep -q "\"version\": \"$version\""; then
+    echo "$tag exists, but its manifest has another version." >&2
+    exit 1
+  fi
+else
+  sed -i "s/\"version\": \"0.0.0\"/\"version\": \"$version\"/" "$manifest"
+  grep -q "\"version\": \"$version\"" "$manifest"
 
-git -c user.name="github-actions[bot]" \
-  -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-  commit --quiet --message "Release $version" "$manifest"
-git tag "$tag"
-git push --quiet origin "refs/tags/$tag"
+  git -c user.name="github-actions[bot]" \
+    -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+    commit --quiet --message "Release $version" "$manifest"
+  git tag "$tag"
+  git push --quiet origin "refs/tags/$tag"
+fi
 
 options=(--draft --verify-tag --title "$tag" --generate-notes)
 if [[ $version == *b* ]]; then

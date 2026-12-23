@@ -19,12 +19,14 @@ async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: ConfigEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
-    data = hass.data[DOMAIN][entry.entry_id]["data"]
+    domain_data = hass.data.get(DOMAIN, {})
+    # Missing while the entry is not loaded
+    data = domain_data.get(entry.entry_id, {}).get("data")
     address = entry.unique_id
     assert address is not None
     advertisement = async_last_service_info(hass, address, connectable=True)
-    status = data.current_state.get("ALL", {})
-    delays = hass.data[DOMAIN].get("device_delays", {}).get(address, {})
+    status = data.current_state.get("ALL", {}) if data else {}
+    delays = domain_data.get("device_delays", {}).get(address, {})
     return {
         "bluetooth": {
             "connectable": advertisement is not None,
@@ -33,7 +35,7 @@ async def async_get_config_entry_diagnostics(
         },
         "seconds_since_last_status": (
             round(time.monotonic() - data._last_status_time)
-            if data._last_status_time > 0
+            if data and data._last_status_time > 0
             else None
         ),
         "status": {

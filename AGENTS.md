@@ -11,7 +11,7 @@ A Home Assistant custom integration for the Micro-Air EasyTouch RV thermostat ov
 ## The protocol
 
 - Commands are JSON, written to one characteristic. The reply is read from another.
-- The thermostat accepts one Bluetooth connection at a time. Every exchange holds the lock in `parser.py` and disconnects afterwards.
+- The thermostat accepts one Bluetooth connection at a time. Every exchange holds the lock in `parser.py`. Reading a status leaves the connection open, so call `disconnect` on a parser that you stop using.
 - `power` is system-wide. Sending `power: 0` stops every zone. To turn one zone off, send that zone's `mode: 0`.
 - `Z_sts` in the status holds 16 values for each zone. Value 10 is the mode that is set, 12 is the room temperature, and 15 holds flags for what is running now.
 - `PRM[1]` holds system-wide flags: 8 is power, 16 is schedule, and 64 is away.
