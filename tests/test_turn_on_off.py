@@ -1,0 +1,63 @@
+"""Climate entities can be turned off, and back on in the mode they had."""
+
+import pytest
+from homeassistant.core import State
+from homeassistant.exceptions import ServiceValidationError
+
+try:
+    from pytest_homeassistant.common import mock_restore_cache_with_extra_data
+except ModuleNotFoundError:  # Home Assistant versions before that package
+    from pytest_homeassistant_custom_component.common import (
+        mock_restore_cache_with_extra_data,
+    )
+
+from .conftest import zone_status
+
+
+async def _call(hass, service, entity_id):
+    await hass.services.async_call(
+        "climate", service, {"entity_id": entity_id}, blocking=True
+    )
+
+
+async def test_turning_on_restores_the_mode(
+    hass, thermostat, setup_integration, entity_id
+):
+    """The mode from before turning off is used again."""
+    thermostat.status["Z_sts"]["0"] = zone_status(mode=6)
+    await setup_integration()
+    zone = entity_id("climate", "climate_zone_0")
+
+    thermostat.status["Z_sts"]["0"] = zone_status(mode=0)
+    await _call(hass, "turn_off", zone)
+    assert thermostat.changes[-1]["mode"] == 0
+    assert hass.states.get(zone).state == "off"
+
+    await _call(hass, "turn_on", zone)
+    assert thermostat.changes[-1]["mode"] == 6
+    assert thermostat.changes[-1]["power"] == 1
+
+
+async def test_mode_is_kept_across_restarts(
+    hass, thermostat, setup_integration, entity_id
+):
+    """A zone that was off during a restart still returns to its mode."""
+    thermostat.status["Z_sts"]["0"] = zone_status(mode=0)
+    state = State("climate.easytouch_zone_0_zone_0", "off")
+    mock_restore_cache_with_extra_data(hass, [(state, {"last_hvac_mode": "cool"})])
+    await setup_integration()
+    zone = entity_id("climate", "climate_zone_0")
+    assert zone == state.entity_id
+    await _call(hass, "turn_on", zone)
+    assert thermostat.changes[-1]["mode"] == 2
+
+
+async def test_unknown_mode_is_not_guessed(
+    hass, thermostat, setup_integration, entity_id
+):
+    """Heating is never started just because the last mode is unknown."""
+    thermostat.status["Z_sts"]["0"] = zone_status(mode=0)
+    await setup_integration()
+    with pytest.raises(ServiceValidationError, match="Choose a mode"):
+        await _call(hass, "turn_on", entity_id("climate", "climate_zone_0"))
+    assert thermostat.changes == []

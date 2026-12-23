@@ -15,6 +15,7 @@ Core:
 - Automatic multi-zone detection, single-zone and multi-zone units are both supported
 - Ambient temperature sensor from the faceplate
 - HVAC modes: Heat, Cool, Auto, Dry
+- `climate.turn_off` and `climate.turn_on` actions, which return a zone to its last mode
 - Fan modes: Off, Low, High, Auto (where supported by the current HVAC mode)
 
 Additional:

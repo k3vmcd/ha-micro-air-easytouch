@@ -15,9 +15,11 @@ from homeassistant.components.climate import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.restore_state import RestoredExtraData, RestoreEntity
 
 from .const import DOMAIN
 from .micro_air_easytouch.const import (
@@ -122,7 +124,7 @@ async def async_setup_entry(
         )
 
 
-class MicroAirEasyTouchClimate(ClimateEntity):
+class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
     """Representation of MicroAirEasyTouch Climate."""
 
     _attr_has_entity_name = True
@@ -130,6 +132,8 @@ class MicroAirEasyTouchClimate(ClimateEntity):
         ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
         | ClimateEntityFeature.FAN_MODE
+        | ClimateEntityFeature.TURN_ON
+        | ClimateEntityFeature.TURN_OFF
     )
     _attr_temperature_unit = UnitOfTemperature.FAHRENHEIT
     _attr_hvac_modes = list(HA_MODE_TO_EASY_MODE.keys())
@@ -210,6 +214,8 @@ class MicroAirEasyTouchClimate(ClimateEntity):
                 via_device=(DOMAIN, f"MicroAirEasyTouch_{mac_address}"),
             )
         self._state = {}
+        # The mode to return to when the zone is turned on
+        self._last_hvac_mode: HVACMode | None = None
         # Availability is tracked separately from _state so a transient poll
         # failure (missed advertisement, GATT timeout) surfaces as
         # "unavailable" rather than collapsing the entity to hvac_mode=off /
@@ -244,11 +250,26 @@ class MicroAirEasyTouchClimate(ClimateEntity):
         full_data = self._data.current_state
         if full_data and self._zone in full_data.get("zones", {}):
             self._state = full_data["zones"][self._zone]
+            self._remember_hvac_mode()
             self._attr_available = True
             self.schedule_update_ha_state()
 
+    def _remember_hvac_mode(self) -> None:
+        """Keep the last mode other than off."""
+        if self.hvac_mode != HVACMode.OFF:
+            self._last_hvac_mode = self.hvac_mode
+
+    @property
+    def extra_restore_state_data(self) -> RestoredExtraData:
+        """Save the last mode, which is not part of the state while off."""
+        return RestoredExtraData({"last_hvac_mode": self._last_hvac_mode})
+
     async def async_added_to_hass(self) -> None:
         """Register callback for shared device state updates."""
+        if last_data := await self.async_get_last_extra_data():
+            mode = last_data.as_dict().get("last_hvac_mode")
+            if mode in HA_MODE_TO_EASY_MODE:
+                self._last_hvac_mode = HVACMode(mode)
         self._data.register_callback(self._handle_data_update)
         # Apply any state already fetched during zone detection
         self._handle_data_update()
@@ -283,6 +304,7 @@ class MicroAirEasyTouchClimate(ClimateEntity):
                 else:
                     # Fall back to root level data (backward compatibility)
                     self._state = full_data
+                self._remember_hvac_mode()
                 self._attr_available = True
                 _LOGGER.debug("State fetched for zone %s: %s", self._zone, self._state)
             else:
@@ -406,6 +428,15 @@ class MicroAirEasyTouchClimate(ClimateEntity):
         if changes:
             message = {"Type": "Change", "Changes": changes}
             await self._data.send_command(self.hass, ble_device, message)
+
+    async def async_turn_on(self) -> None:
+        """Return to the mode the zone had before it was turned off."""
+        if self._last_hvac_mode is None:
+            # Home Assistant would pick heat first, which nobody asked for
+            raise ServiceValidationError(
+                "The zone's last mode is not known yet. Choose a mode instead"
+            )
+        await self.async_set_hvac_mode(self._last_hvac_mode)
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new target hvac mode."""
