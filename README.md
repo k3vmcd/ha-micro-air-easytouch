@@ -20,6 +20,9 @@ Core:
 
 Additional:
 - Reboot button for the thermostat
+- System power switch that turns every zone off or back on at once
+- Schedule switch, so the thermostat's own schedule does not override your automations
+- Away mode switch, on thermostats whose firmware has home and away settings
 - `set_location` service so the device can display local weather
 
 Known limitations:
