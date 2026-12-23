@@ -7,6 +7,7 @@ from typing import Any
 
 from homeassistant.components.bluetooth import async_ble_device_from_address
 from homeassistant.components.climate import (
+    ATTR_HVAC_MODE,
     ClimateEntity,
     ClimateEntityFeature,
     HVACAction,
@@ -15,6 +16,7 @@ from homeassistant.components.climate import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -384,20 +386,32 @@ class MicroAirEasyTouchClimate(ClimateEntity):
         return ["off", "low", "high", "auto"]
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
-        """Set new target temperature."""
+        """Set new target temperature, and the mode if one is given."""
+        hvac_mode = kwargs.get(ATTR_HVAC_MODE)
+        if hvac_mode is not None and hvac_mode not in self.hvac_modes:
+            raise ServiceValidationError(f"{hvac_mode} mode is not available")
+        if hvac_mode == HVACMode.OFF:
+            # Off has no target temperature to change
+            await self.async_set_hvac_mode(hvac_mode)
+            return
+
         ble_device = async_ble_device_from_address(self.hass, self._mac_address)
         if not ble_device:
             _LOGGER.error("Could not find BLE device")
             return
 
         changes = {"zone": self._zone, "power": 1}
+        if hvac_mode is None:
+            hvac_mode = self.hvac_mode
+        else:
+            changes["mode"] = HA_MODE_TO_EASY_MODE[hvac_mode]
         if ATTR_TEMPERATURE in kwargs:
             temp = int(kwargs[ATTR_TEMPERATURE])
-            if self.hvac_mode == HVACMode.COOL:
+            if hvac_mode == HVACMode.COOL:
                 changes["cool_sp"] = temp
-            elif self.hvac_mode == HVACMode.HEAT:
+            elif hvac_mode == HVACMode.HEAT:
                 changes["heat_sp"] = temp
-            elif self.hvac_mode == HVACMode.DRY:
+            elif hvac_mode == HVACMode.DRY:
                 changes["dry_sp"] = temp
         elif "target_temp_high" in kwargs and "target_temp_low" in kwargs:
             changes["autoCool_sp"] = int(kwargs["target_temp_high"])
