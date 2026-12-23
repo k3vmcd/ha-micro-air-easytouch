@@ -1,9 +1,9 @@
-"""Setting a thermostat up, with the login tried before it is saved."""
+"""Setting a thermostat up from a discovery or by hand."""
 
 from __future__ import annotations
 
 from collections.abc import Iterator
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from bleak.backends.device import BLEDevice
@@ -40,8 +40,8 @@ def advertisement(name: str = "EasyTouch1234") -> BluetoothServiceInfoBleak:
 
 
 @pytest.fixture(autouse=True)
-def bluetooth(hass, thermostat) -> Iterator[MagicMock]:
-    """Put one thermostat in range, and yield the lookup that finds it."""
+def _bluetooth(hass, thermostat) -> Iterator[None]:
+    """Put one thermostat in range."""
     hass.config.components.update({"bluetooth", "bluetooth_adapters"})
     with (
         patch("homeassistant.setup.async_process_deps_reqs", new=AsyncMock()),
@@ -49,12 +49,8 @@ def bluetooth(hass, thermostat) -> Iterator[MagicMock]:
             f"{PACKAGE}.config_flow.async_discovered_service_info",
             return_value=[advertisement()],
         ),
-        patch(
-            f"{PACKAGE}.config_flow.async_ble_device_from_address",
-            return_value=MagicMock(address=MAC),
-        ) as in_range,
     ):
-        yield in_range
+        yield
 
 
 async def start_discovered(hass):
@@ -88,64 +84,6 @@ async def test_setup(hass, start) -> None:
     assert result["title"] == "EasyTouch1234 EEFF"
     assert result["data"] == LOGIN | {"address": MAC}
     assert result["result"].unique_id == MAC
-
-
-async def test_wrong_password(hass) -> None:
-    """A thermostat that does not answer keeps the form open for another try."""
-    result = await start_discovered(hass)
-    with patch(f"{PARSER}._write_gatt_with_retry", AsyncMock(return_value=False)):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], LOGIN
-        )
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "no_answer"}
-
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], LOGIN)
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-
-
-async def test_slow_thermostat(hass) -> None:
-    """A thermostat that never finishes answering does not hang the form."""
-
-    async def never(*_args, **_kwargs) -> None:
-        await hass.loop.create_future()
-
-    result = await start_discovered(hass)
-    with (
-        patch(f"{PACKAGE}.config_flow.LOGIN_TIMEOUT_SECONDS", 0.01),
-        patch(f"{PARSER}._read_gatt_with_retry", never),
-    ):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], LOGIN
-        )
-    assert result["errors"] == {"base": "no_answer"}
-
-
-async def test_releases_the_connection(hass) -> None:
-    """Trying the login leaves no connection open, whether it works or not."""
-    clients = []
-
-    async def read(data, *_args, **_kwargs) -> bytes | None:
-        # The real method reconnects to read, and leaves that connection open
-        client = MagicMock(is_connected=True, disconnect=AsyncMock())
-        data._client = client
-        clients.append(client)
-        return None
-
-    result = await start_discovered(hass)
-    with patch(f"{PARSER}._read_gatt_with_retry", read):
-        await hass.config_entries.flow.async_configure(result["flow_id"], LOGIN)
-
-    (client,) = clients
-    client.disconnect.assert_awaited_once()
-
-
-async def test_out_of_range(hass, bluetooth) -> None:
-    """A thermostat out of range has its own message."""
-    result = await start_discovered(hass)
-    bluetooth.return_value = None
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], LOGIN)
-    assert result["errors"] == {"base": "not_in_range"}
 
 
 async def test_other_device(hass) -> None:

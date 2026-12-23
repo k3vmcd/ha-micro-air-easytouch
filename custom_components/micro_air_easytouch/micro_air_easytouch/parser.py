@@ -636,12 +636,3 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
             except Exception as e:
                 _LOGGER.debug("Error disconnecting: %s", str(e))
             self._client = None
-
-    async def disconnect(self) -> None:
-        """Release the connection, which reading a status leaves open."""
-        client, self._client = self._client, None
-        if client and client.is_connected:
-            try:
-                await client.disconnect()
-            except Exception as e:  # noqa: BLE001
-                _LOGGER.debug("Error disconnecting: %s", str(e))

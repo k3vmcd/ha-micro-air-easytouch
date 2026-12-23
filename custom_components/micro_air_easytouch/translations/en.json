@@ -10,16 +10,12 @@
       },
       "password": {
         "title": "Sign in to {name}",
-        "description": "Use the email and password from the Micro-Air EasyTouch app. Close the app on every phone first, because the thermostat accepts one Bluetooth connection at a time. Trying the sign-in can take a minute.",
+        "description": "Use the email and password from the Micro-Air EasyTouch app. Close the app on every phone first, because the thermostat accepts one Bluetooth connection at a time.",
         "data": {
           "username": "Email",
           "password": "Password"
         }
       }
-    },
-    "error": {
-      "not_in_range": "Home Assistant can't reach the thermostat over Bluetooth. Check that it is on and near a Bluetooth adapter, or near a proxy that allows active connections.",
-      "no_answer": "The thermostat did not answer. Check the email and password, including upper and lower case. Then close the EasyTouch app on every phone and try again."
     },
     "abort": {
       "not_supported": "This device is not supported.",
