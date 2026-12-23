@@ -131,3 +131,16 @@ async def test_unknown_configuration_keeps_old_behavior(
     ]
     await _call(hass, "set_hvac_mode", entity, hvac_mode="heat")
     assert thermostat.changes[-1]["mode"] == 4
+
+
+async def test_auto_never_switches_to_another_source(hass, thermostat, zone):
+    """Choosing the heat pump must not end up burning propane."""
+    entity = await zone(0, 2, 4, 5, 11)
+    await _call(hass, "set_preset_mode", entity, preset_mode="Heat Pump")
+    with pytest.raises(ServiceValidationError):
+        await _call(hass, "set_hvac_mode", entity, hvac_mode="auto")
+    assert thermostat.changes == []
+
+    await _call(hass, "set_preset_mode", entity, preset_mode="Furnace")
+    await _call(hass, "set_hvac_mode", entity, hvac_mode="auto")
+    assert thermostat.changes == [{"zone": 0, "mode": 11, "power": 1}]

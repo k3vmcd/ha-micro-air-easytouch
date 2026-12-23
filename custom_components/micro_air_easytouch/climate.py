@@ -426,10 +426,19 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
         if available is None or hvac_mode not in (HVACMode.HEAT, HVACMode.AUTO):
             return HA_MODE_TO_EASY_MODE.get(hvac_mode)
         index = 0 if hvac_mode == HVACMode.HEAT else 1
-        for source in (self._heat_source, *HEAT_SOURCES):
-            if source and HEAT_SOURCES[source][index] in available:
-                return HEAT_SOURCES[source][index]
-        return None
+        if self._heat_source in (self.preset_modes or ()):
+            mode = HEAT_SOURCES[self._heat_source][index]
+            if mode not in available:
+                # Never fall back to a source that was not chosen
+                raise ServiceValidationError(
+                    f"{self._heat_source} is not available in {hvac_mode} mode. "
+                    "Choose another preset while the zone is off or cooling"
+                )
+            return mode
+        return next(
+            (modes[index] for modes in HEAT_SOURCES.values() if modes[index] in available),
+            None,
+        )
 
     @property
     def hvac_action(self) -> HVACAction | None:
