@@ -1,7 +1,6 @@
 """Shared fixtures: a fake thermostat behind the real integration.
 
-Run with `pytest tests` after installing `pytest-homeassistant-custom-component`
-and `bluetooth-sensor-state-data`.
+The README's "Development" section says how to run the tests.
 """
 
 from __future__ import annotations
@@ -17,7 +16,11 @@ import pytest
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+try:
+    from pytest_homeassistant.common import MockConfigEntry
+except ModuleNotFoundError:  # Home Assistant versions before that package
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 # Import this repository's package first, so that Home Assistant's loader does
 # not find the test plugin's own custom_components folder instead.
