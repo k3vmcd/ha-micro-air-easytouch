@@ -1,0 +1,4 @@
+# What GitHub leaves out of generated release notes
+changelog:
+  exclude:
+    authors: ["dependabot[bot]"]
