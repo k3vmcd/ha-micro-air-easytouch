@@ -142,7 +142,7 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
     def mark_unavailable(self) -> None:
         """Record that the status could not be read, and tell every entity."""
         # The next poll has to read the status again
-        self._last_status_time = 0.0
+        self._last_status_time = float("-inf")
         if self.available:
             self.available = False
             self._notify_callbacks()
