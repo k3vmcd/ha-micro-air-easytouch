@@ -332,6 +332,7 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                 zone_status["fault_num"] = info[14]
                 zone_status["heat_fan_mode_num"] = info[11]  # Fan setting in heat mode
                 zone_status["facePlateTemperature"] = info[12]
+                zone_status["outside_temperature"] = info[13]
                 zone_status["current_mode_num"] = info[15]
                 # The same value as separate bits. Others in it qualify these.
                 zone_status["cooling"] = bool(info[15] & 0x02)
@@ -374,6 +375,19 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
             except (ValueError, IndexError, KeyError) as e:
                 _LOGGER.error("Error processing zone %s: %s", zone_key, str(e))
                 continue
+
+        # Prefer the local weather, then the first zone with an outside sensor.
+        # Values outside this range, such as 255, mean there is no reading.
+        readings = param[2:3]
+        readings += [zone["outside_temperature"] for zone in zone_data.values()]
+        hr_status["outdoor_temperature"] = next(
+            (
+                reading
+                for reading in readings
+                if isinstance(reading, (int, float)) and -60 < reading < 160
+            ),
+            None,
+        )
 
         hr_status["zones"] = zone_data
         hr_status["available_zones"] = sorted(available_zones)
