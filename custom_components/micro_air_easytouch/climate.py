@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from bleak.backends.device import BLEDevice
 from homeassistant.components.bluetooth import async_ble_device_from_address
 from homeassistant.components.climate import (
     ClimateEntity,
@@ -15,6 +16,7 @@ from homeassistant.components.climate import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -383,12 +385,16 @@ class MicroAirEasyTouchClimate(ClimateEntity):
             return ["off", "low", "high"]
         return ["off", "low", "high", "auto"]
 
+    async def _async_send(self, ble_device: BLEDevice, message: dict[str, Any]) -> None:
+        """Send a command, and raise if it did not reach the thermostat."""
+        if not await self._data.send_command(self.hass, ble_device, message):
+            raise HomeAssistantError("The command did not reach the thermostat")
+
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
         ble_device = async_ble_device_from_address(self.hass, self._mac_address)
         if not ble_device:
-            _LOGGER.error("Could not find BLE device")
-            return
+            raise HomeAssistantError("The thermostat was not found over Bluetooth")
 
         changes = {"zone": self._zone, "power": 1}
         if ATTR_TEMPERATURE in kwargs:
@@ -405,14 +411,13 @@ class MicroAirEasyTouchClimate(ClimateEntity):
 
         if changes:
             message = {"Type": "Change", "Changes": changes}
-            await self._data.send_command(self.hass, ble_device, message)
+            await self._async_send(ble_device, message)
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new target hvac mode."""
         ble_device = async_ble_device_from_address(self.hass, self._mac_address)
         if not ble_device:
-            _LOGGER.error("Could not find BLE device")
-            return
+            raise HomeAssistantError("The thermostat was not found over Bluetooth")
 
         mode = HA_MODE_TO_EASY_MODE.get(hvac_mode)
         if mode is not None:
@@ -424,14 +429,13 @@ class MicroAirEasyTouchClimate(ClimateEntity):
                     "mode": mode,
                 },
             }
-            await self._data.send_command(self.hass, ble_device, message)
+            await self._async_send(ble_device, message)
 
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         """Set new target fan mode using standard Home Assistant names."""
         ble_device = async_ble_device_from_address(self.hass, self._mac_address)
         if not ble_device:
-            _LOGGER.error("Could not find BLE device")
-            return
+            raise HomeAssistantError("The thermostat was not found over Bluetooth")
 
         # Map standard name to device value
         if self.hvac_mode == HVACMode.FAN_ONLY:
@@ -447,7 +451,7 @@ class MicroAirEasyTouchClimate(ClimateEntity):
                 "Type": "Change",
                 "Changes": {"zone": self._zone, "fanOnly": fan_value},
             }
-            await self._data.send_command(self.hass, ble_device, message)
+            await self._async_send(ble_device, message)
         else:
             if fan_mode == "off":
                 fan_value = 0
@@ -467,7 +471,7 @@ class MicroAirEasyTouchClimate(ClimateEntity):
             elif self.hvac_mode == HVACMode.AUTO:
                 changes["autoFan"] = fan_value
             message = {"Type": "Change", "Changes": changes}
-            await self._data.send_command(self.hass, ble_device, message)
+            await self._async_send(ble_device, message)
 
     async def async_update(self) -> None:
         """Update the entity state on the regular poll cycle."""
