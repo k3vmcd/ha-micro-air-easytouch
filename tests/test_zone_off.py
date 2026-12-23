@@ -1,0 +1,86 @@
+"""Zones turn off on their own, and system power is respected."""
+
+import pytest
+
+from .conftest import zone_status
+
+SYSTEM_OFF = 3  # Wi-Fi and cloud connected, power bit clear
+
+
+async def _call(hass, service, entity_id, **data):
+    await hass.services.async_call(
+        "climate", service, {"entity_id": entity_id, **data}, blocking=True
+    )
+
+
+async def test_turning_off_one_zone_leaves_system_power_alone(
+    hass, thermostat, setup_integration, entity_id
+):
+    """A multi-zone unit gets mode 0 for the zone and no power command."""
+    await setup_integration()
+    zone = entity_id("climate", "climate_zone_1")
+    await _call(hass, "set_hvac_mode", zone, hvac_mode="off")
+    assert thermostat.changes == [{"zone": 1, "mode": 0}]
+
+
+async def test_turning_off_single_zone_unit_powers_down(
+    hass, thermostat, setup_integration, entity_id
+):
+    """A single-zone unit still powers the system down."""
+    del thermostat.status["Z_sts"]["1"]
+    await setup_integration()
+    zone = entity_id("climate", "climate")
+    await _call(hass, "set_hvac_mode", zone, hvac_mode="off")
+    assert thermostat.changes == [{"zone": 0, "mode": 0, "power": 0}]
+
+
+async def test_turning_on_a_zone_powers_the_system(
+    hass, thermostat, setup_integration, entity_id
+):
+    """Any running mode also switches the system on."""
+    await setup_integration()
+    zone = entity_id("climate", "climate_zone_0")
+    await _call(hass, "set_hvac_mode", zone, hvac_mode="heat")
+    assert thermostat.changes == [{"zone": 0, "mode": 4, "power": 1}]
+
+
+async def test_system_powered_off_at_the_thermostat(
+    hass, thermostat, setup_integration, entity_id, refresh
+):
+    """Every zone shows off while system power is off, then recovers."""
+    entry = await setup_integration()
+    zones = [entity_id("climate", f"climate_zone_{zone}") for zone in (0, 1)]
+    thermostat.status["PRM"][1] = SYSTEM_OFF
+    await refresh(entry)
+    assert [hass.states.get(zone).state for zone in zones] == ["off", "off"]
+    thermostat.status["PRM"][1] = SYSTEM_OFF | 8
+    await refresh(entry)
+    assert [hass.states.get(zone).state for zone in zones] == ["cool", "cool"]
+
+
+@pytest.mark.parametrize("prm", [None, [], [0]])
+async def test_missing_flags_do_not_mean_off(
+    hass, thermostat, setup_integration, entity_id, prm
+):
+    """Without the power flag the zone's own mode is shown."""
+    thermostat.status["PRM"] = prm
+    if prm is None:
+        del thermostat.status["PRM"]
+    await setup_integration()
+    assert hass.states.get(entity_id("climate", "climate_zone_0")).state == "cool"
+
+
+async def test_setpoint_does_not_touch_power(
+    hass, thermostat, setup_integration, entity_id, refresh
+):
+    """A setpoint change never switches the system on."""
+    entry = await setup_integration()
+    zone = entity_id("climate", "climate_zone_0")
+    await _call(hass, "set_temperature", zone, temperature=74)
+    assert thermostat.changes == [{"zone": 0, "cool_sp": 74}]
+
+    thermostat.sent.clear()
+    thermostat.status["Z_sts"]["0"] = zone_status(mode=0)
+    await refresh(entry)
+    await _call(hass, "set_temperature", zone, temperature=70)
+    assert thermostat.changes == []

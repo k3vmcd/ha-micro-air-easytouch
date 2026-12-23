@@ -22,7 +22,7 @@ from sensor_state_data import SensorDeviceClass, SensorUpdate, Units
 from sensor_state_data.enum import StrEnum
 
 from ..const import DOMAIN
-from .const import UUIDS
+from .const import SYSTEM_FLAG_POWER, UUIDS
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -221,6 +221,7 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
             return {"available_zones": [0], "zones": {0: {}}}
 
         param = status.get("PRM", [])
+        system_flags = param[1] if len(param) > 1 else None
         modes = {
             0: "off",
             5: "heat_on",
@@ -279,10 +280,8 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                 zone_status["facePlateTemperature"] = info[12]
                 zone_status["current_mode_num"] = info[15]
 
-                if 7 in param:
-                    zone_status["off"] = True
-                if 15 in param:
-                    zone_status["on"] = True
+                if system_flags is not None:
+                    zone_status["system_power"] = bool(system_flags & SYSTEM_FLAG_POWER)
 
                 # Map modes
                 if zone_status["current_mode_num"] in modes:

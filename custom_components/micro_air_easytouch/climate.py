@@ -327,6 +327,9 @@ class MicroAirEasyTouchClimate(ClimateEntity):
     @property
     def hvac_mode(self) -> HVACMode:
         """Return hvac operation mode."""
+        if self._state.get("system_power") is False:
+            # The whole system is off, so the zone's own mode is not running.
+            return HVACMode.OFF
         mode_num = self._state.get("mode_num", 0)
         return EASY_MODE_TO_HA_MODE.get(mode_num, HVACMode.OFF)
 
@@ -390,7 +393,9 @@ class MicroAirEasyTouchClimate(ClimateEntity):
             _LOGGER.error("Could not find BLE device")
             return
 
-        changes = {"zone": self._zone, "power": 1}
+        # "power" is system-wide, so it is left out here: changing a setpoint
+        # must not switch the whole system on.
+        changes = {}
         if ATTR_TEMPERATURE in kwargs:
             temp = int(kwargs[ATTR_TEMPERATURE])
             if self.hvac_mode == HVACMode.COOL:
@@ -403,9 +408,11 @@ class MicroAirEasyTouchClimate(ClimateEntity):
             changes["autoCool_sp"] = int(kwargs["target_temp_high"])
             changes["autoHeat_sp"] = int(kwargs["target_temp_low"])
 
-        if changes:
-            message = {"Type": "Change", "Changes": changes}
-            await self._data.send_command(self.hass, ble_device, message)
+        if not changes:
+            _LOGGER.debug("Zone %s has no setpoint to change", self._zone)
+            return
+        message = {"Type": "Change", "Changes": {"zone": self._zone, **changes}}
+        await self._data.send_command(self.hass, ble_device, message)
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new target hvac mode."""
@@ -416,14 +423,14 @@ class MicroAirEasyTouchClimate(ClimateEntity):
 
         mode = HA_MODE_TO_EASY_MODE.get(hvac_mode)
         if mode is not None:
-            message = {
-                "Type": "Change",
-                "Changes": {
-                    "zone": self._zone,
-                    "power": 0 if hvac_mode == HVACMode.OFF else 1,
-                    "mode": mode,
-                },
-            }
+            changes = {"zone": self._zone, "mode": mode}
+            if hvac_mode != HVACMode.OFF:
+                changes["power"] = 1
+            elif len(self._data.current_state.get("available_zones", [])) == 1:
+                # "power" is system-wide. Only a single-zone unit may use it to
+                # turn off, otherwise every other zone would stop as well.
+                changes["power"] = 0
+            message = {"Type": "Change", "Changes": changes}
             await self._data.send_command(self.hass, ble_device, message)
 
     async def async_set_fan_mode(self, fan_mode: str) -> None:
