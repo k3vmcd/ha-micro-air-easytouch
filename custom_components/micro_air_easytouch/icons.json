@@ -7,7 +7,6 @@
             "default": "mdi:fan",
             "state": {
               "off": "mdi:fan-off",
-              "on": "mdi:fan",
               "low": "mdi:fan-speed-1",
               "medium": "mdi:fan-speed-2",
               "high": "mdi:fan-speed-3",
