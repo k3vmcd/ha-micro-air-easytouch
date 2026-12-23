@@ -7,6 +7,7 @@
         "connectable": true
       }
   ],
+  "categories": ["climate.thermostats_heating"],
   "codeowners": ["@k3vmcd"],
   "config_flow": true,
   "dependencies": ["bluetooth_adapters"],
