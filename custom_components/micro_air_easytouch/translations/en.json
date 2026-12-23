@@ -60,6 +60,12 @@
     },
     "last_mode_unknown": {
       "message": "The zone's last mode is not known yet. Choose a mode instead."
+    },
+    "heat_source_not_in_mode": {
+      "message": "{source} is not available in {mode} mode."
+    },
+    "chosen_heat_source_not_in_mode": {
+      "message": "{source} is not available in {mode} mode. Choose another preset while the zone is off or cooling."
     }
   },
   "services": {

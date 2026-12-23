@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from bleak.backends.device import BLEDevice
 from homeassistant.components.bluetooth import async_ble_device_from_address
 from homeassistant.components.climate import (
     ATTR_HVAC_MODE,
@@ -28,6 +29,8 @@ from .micro_air_easytouch.const import (
     FAN_MODES_FAN_ONLY,
     FAN_MODES_REVERSE,
     HA_MODE_TO_EASY_MODE,
+    HEAT_SOURCES,
+    MODE_TO_HEAT_SOURCE,
 )
 from .micro_air_easytouch.parser import MicroAirEasyTouchBluetoothDeviceData
 
@@ -138,7 +141,6 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
         | ClimateEntityFeature.TURN_OFF
     )
     _attr_temperature_unit = UnitOfTemperature.FAHRENHEIT
-    _attr_hvac_modes = list(HA_MODE_TO_EASY_MODE.keys())
     _attr_should_poll = True
 
     # Map our modes to Home Assistant fan icons
@@ -218,6 +220,11 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
         self._state = {}
         # The mode to return to when the zone is turned on
         self._last_hvac_mode: HVACMode | None = None
+        # The heat source to use the next time the zone is set to heat or auto
+        self._heat_source: str | None = None
+        # The newest mode on its way to the thermostat, and how many are
+        self._pending_hvac_mode: HVACMode | None = None
+        self._pending_modes = 0
         # Availability is tracked separately from _state so a transient poll
         # failure (missed advertisement, GATT timeout) surfaces as
         # "unavailable" rather than collapsing the entity to hvac_mode=off /
@@ -258,6 +265,7 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
         if self._zone in full_data.get("zones", {}):
             self._state = full_data["zones"][self._zone]
             self._remember_hvac_mode()
+            self._remember_heat_source()
             self._attr_available = True
         if full_data:
             # System power can change even if this zone is missing
@@ -270,8 +278,13 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
 
     @property
     def extra_restore_state_data(self) -> RestoredExtraData:
-        """Save the last mode, which is not part of the state while off."""
-        return RestoredExtraData({"last_hvac_mode": self._last_hvac_mode})
+        """Save what the state lacks while the zone is off or unavailable."""
+        return RestoredExtraData(
+            {
+                "last_hvac_mode": self._last_hvac_mode,
+                "heat_source": self._heat_source,
+            }
+        )
 
     async def async_added_to_hass(self) -> None:
         """Register callback for shared device state updates."""
@@ -279,6 +292,9 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
             mode = last_data.as_dict().get("last_hvac_mode")
             if mode in HA_MODE_TO_EASY_MODE:
                 self._last_hvac_mode = HVACMode(mode)
+            source = last_data.as_dict().get("heat_source")
+            if source in HEAT_SOURCES:
+                self._heat_source = source
         self._data.register_callback(self._handle_data_update)
         # Apply any state already fetched during zone detection
         self._handle_data_update()
@@ -308,7 +324,6 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
                 self.hass, ble_device, self._zone, max_age=STATE_MAX_AGE_SECONDS
             )
             if full_data:
-                await self._data.fetch_zone_configs(self.hass, ble_device)
                 # Get zone-specific data
                 if self._zone in full_data.get("zones", {}):
                     self._state = full_data["zones"][self._zone]
@@ -316,8 +331,11 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
                     # Fall back to root level data (backward compatibility)
                     self._state = full_data
                 self._remember_hvac_mode()
+                self._remember_heat_source()
                 self._attr_available = True
                 _LOGGER.debug("State fetched for zone %s: %s", self._zone, self._state)
+                # Last, because a command can run meanwhile and outdate this status
+                await self._data.fetch_zone_configs(self.hass, ble_device)
             else:
                 _LOGGER.debug("Failed to fetch status for zone %s", self._zone)
                 self._attr_available = False
@@ -405,6 +423,84 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
         return self._zone_mode
 
     @property
+    def _available_modes(self) -> set[int] | None:
+        """Return the thermostat modes this zone supports, if known."""
+        return self._data.zone_configs.get(self._zone, {}).get("modes")
+
+    @property
+    def hvac_modes(self) -> list[HVACMode]:
+        """Return the modes this zone supports."""
+        if self._available_modes is None:
+            return list(HA_MODE_TO_EASY_MODE)
+        supported = {EASY_MODE_TO_HA_MODE.get(mode) for mode in self._available_modes}
+        return [
+            mode
+            for mode in HA_MODE_TO_EASY_MODE
+            if mode in supported or mode == HVACMode.OFF
+        ]
+
+    @property
+    def preset_modes(self) -> list[str] | None:
+        """Return the zone's heat sources, when there is a choice."""
+        available = self._available_modes or set()
+        sources = [
+            source for source, modes in HEAT_SOURCES.items() if available & set(modes)
+        ]
+        return sources if len(sources) > 1 else None
+
+    @property
+    def preset_mode(self) -> str | None:
+        """Return the heat source in use, or the one that will be used next."""
+        return self._heat_source if self.preset_modes else None
+
+    @property
+    def supported_features(self) -> ClimateEntityFeature:
+        """Offer presets only when there is a choice of heat source."""
+        if self.preset_modes:
+            return self._attr_supported_features | ClimateEntityFeature.PRESET_MODE
+        return self._attr_supported_features
+
+    def _remember_heat_source(self) -> None:
+        """Keep the heat source, because other modes do not report it."""
+        if self._pending_modes:
+            # This status can be older than what is being sent
+            return
+        if self._heat_source and self._data.current_state.get("system_power") is False:
+            # The zone still reports its old mode, not a source chosen since then
+            return
+        source = MODE_TO_HEAT_SOURCE.get(self._state.get("mode_num"))
+        if source:
+            self._heat_source = source
+
+    def _easy_mode(self, hvac_mode: HVACMode) -> int | None:
+        """Return the thermostat mode for a Home Assistant mode."""
+        available = self._available_modes
+        if hvac_mode not in (HVACMode.HEAT, HVACMode.AUTO):
+            return HA_MODE_TO_EASY_MODE.get(hvac_mode)
+        index = 0 if hvac_mode == HVACMode.HEAT else 1
+        if self._heat_source and (
+            available is None or self._heat_source in (self.preset_modes or ())
+        ):
+            mode = HEAT_SOURCES[self._heat_source][index]
+            if mode is None or (available is not None and mode not in available):
+                # Never fall back to a source that was not chosen
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="chosen_heat_source_not_in_mode",
+                    translation_placeholders={
+                        "source": self._heat_source,
+                        "mode": hvac_mode,
+                    },
+                )
+            return mode
+        if available is None:
+            return HA_MODE_TO_EASY_MODE.get(hvac_mode)
+        return next(
+            (modes[index] for modes in HEAT_SOURCES.values() if modes[index] in available),
+            None,
+        )
+
+    @property
     def hvac_action(self) -> HVACAction | None:
         """Return the current HVAC action."""
         if self.hvac_mode == HVACMode.OFF:
@@ -468,7 +564,8 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
         if hvac_mode is None:
             hvac_mode = self._zone_mode
         else:
-            changes["mode"] = HA_MODE_TO_EASY_MODE[hvac_mode]
+            # Raises if the chosen heat source can't be used in this mode
+            changes["mode"] = self._easy_mode(hvac_mode)
         if ATTR_TEMPERATURE in kwargs:
             temp = round(kwargs[ATTR_TEMPERATURE])
             if hvac_mode == HVACMode.COOL:
@@ -500,7 +597,26 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
             # changing only a setpoint must not switch every zone on.
             target["power"] = 1
         message = {"Type": "Change", "Changes": target | changes}
-        await self._data.send_command(self.hass, ble_device, message)
+        if "mode" in changes:
+            await self._send_mode(ble_device, hvac_mode, message)
+        else:
+            await self._data.send_command(self.hass, ble_device, message)
+
+    async def _send_mode(
+        self, ble_device: BLEDevice, hvac_mode: HVACMode, message: dict[str, Any]
+    ) -> None:
+        """Send a command that changes the mode, and keep track of it meanwhile."""
+        self._pending_hvac_mode = hvac_mode
+        self._pending_modes += 1
+        try:
+            if await self._data.send_command(self.hass, ble_device, message):
+                # Known now, before the next status confirms it
+                self._state = self._state | {"mode_num": message["Changes"]["mode"]}
+                self._remember_hvac_mode()
+        finally:
+            self._pending_modes -= 1
+            if not self._pending_modes:
+                self._pending_hvac_mode = None
 
     async def async_turn_on(self) -> None:
         """Return to the mode the zone had before it was turned off."""
@@ -519,7 +635,7 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
             _LOGGER.error("Could not find BLE device")
             return
 
-        mode = HA_MODE_TO_EASY_MODE.get(hvac_mode)
+        mode = self._easy_mode(hvac_mode)
         if mode is not None:
             changes = {"zone": self._zone}
             if hvac_mode != HVACMode.OFF:
@@ -530,7 +646,24 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
                 changes["power"] = 0
             changes["mode"] = mode
             message = {"Type": "Change", "Changes": changes}
-            await self._data.send_command(self.hass, ble_device, message)
+            await self._send_mode(ble_device, hvac_mode, message)
+
+    async def async_set_preset_mode(self, preset_mode: str) -> None:
+        """Choose the heat source, and switch to it if the zone uses one now."""
+        hvac_mode = self._pending_hvac_mode or self.hvac_mode
+        if hvac_mode in (HVACMode.HEAT, HVACMode.AUTO):
+            mode = HEAT_SOURCES[preset_mode][0 if hvac_mode == HVACMode.HEAT else 1]
+            if mode not in (self._available_modes or ()):
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="heat_source_not_in_mode",
+                    translation_placeholders={"source": preset_mode, "mode": hvac_mode},
+                )
+            self._heat_source = preset_mode
+            await self.async_set_hvac_mode(hvac_mode)
+        else:
+            self._heat_source = preset_mode
+        self.async_write_ha_state()
 
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         """Set new target fan mode using standard Home Assistant names."""

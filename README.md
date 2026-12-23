@@ -11,7 +11,8 @@ This integration exposes your EasyTouch thermostat as a native Home Assistant cl
 ## Features
 
 Core:
-- Climate entity per zone (temperature, HVAC mode, fan mode, setpoints)
+- Climate entity per zone (temperature, HVAC mode, fan mode, setpoints), with the HVAC modes that zone supports
+- Heat source presets (Furnace, Heat Pump, Heat Strip, and others) for zones with more than one, used by both Heat and Auto. An Aqua-Hot is listed as Furnace or Heat
 - Automatic multi-zone detection, single-zone and multi-zone units are both supported
 - Zones turn off independently, and a system powered off at the thermostat shows as off in Home Assistant
 - Ambient temperature sensor from the faceplate
@@ -53,9 +54,19 @@ If yours works, please [report it](https://github.com/k3vmcd/ha-micro-air-easyto
 
 ## Installation
 
-### Option 1: HACS (recommended)
+### Option 1: Marketplace (Home Assistant 2026.11 or newer)
 
-This repository is not yet in the HACS default store, so it needs to be added as a custom repository:
+This repository is not in the Marketplace catalog yet, so add it from its link:
+
+1. In Home Assistant, go to **Settings > Marketplace**
+2. In the upper-right corner, select **Add from link**. If Home Assistant asks you to connect a GitHub account, follow its steps.
+3. Enter `https://github.com/k3vmcd/ha-micro-air-easytouch` and select **Add**
+4. Open **Micro-Air EasyTouch Thermostat** in the list and select **Install**
+5. If Home Assistant asks for a restart, restart it
+
+### Option 2: HACS (Home Assistant older than 2026.11)
+
+Add this repository to HACS as a custom repository:
 
 1. In Home Assistant, open **HACS**
 2. Click the three-dot menu in the top right corner and choose **Custom repositories**
@@ -65,7 +76,7 @@ This repository is not yet in the HACS default store, so it needs to be added as
 6. Find **Micro-Air EasyTouch Thermostat** in HACS and click **Download**
 7. Restart Home Assistant
 
-### Option 2: Manual installation
+### Option 3: Manual installation
 
 1. Download the latest release from the [Releases page](https://github.com/k3vmcd/ha-micro-air-easytouch/releases)
 2. Copy the `custom_components/micro_air_easytouch` folder into the `custom_components` folder of your Home Assistant configuration directory (create the folder if it doesn't exist)
@@ -141,3 +152,7 @@ To release, run [Prepare a release](https://github.com/k3vmcd/ha-micro-air-easyt
 
 - Questions: [GitHub Discussions](https://github.com/k3vmcd/ha-micro-air-easytouch/discussions)
 - Bugs: [GitHub Issues](https://github.com/k3vmcd/ha-micro-air-easytouch/issues)
+
+### Sponsor
+
+This integration is free, and every feature stays free. If it's useful to you, you can [sponsor its upkeep](https://github.com/sponsors/k3vmcd) with a one-time or monthly gift. Sponsorship helps pay for test hardware and maintenance time. It's optional, and it doesn't change how bugs or questions are handled.

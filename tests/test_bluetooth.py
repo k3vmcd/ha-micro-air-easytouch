@@ -94,6 +94,7 @@ class Radio:
         self.zones: dict[str, list[int]] = {}
         # Set to False to act like firmware that does not know "Get Config"
         self.knows_config = True
+        self.config: dict[str, Any] = {}
         self.last_command: dict[str, Any] = {}
         self.log: list[Any] = []
         self.mistakes: list[str] = []
@@ -190,7 +191,7 @@ class RadioClient:
         self.radio.log.append("read")
         last = self.radio.last_command
         if last["Type"] == "Get Config" and self.radio.knows_config:
-            config = {"Zone": last["Zone"]}
+            config = {"Zone": last["Zone"]} | self.radio.config
             return bytearray(
                 json.dumps({"Type": "Response", "RT": "Config", "CFG": config}).encode()
             )
@@ -405,6 +406,21 @@ async def test_turn_off_and_on(hass, radio, start) -> None:
     await climate(hass, "turn_on")
     assert radio.take_log() == [
         change(zone=0, power=1, mode=2),
+        "disconnect",
+        *status_exchange(),
+    ]
+
+
+async def test_heat_source(hass, radio, start) -> None:
+    """A preset sends the mode of that heat source, the way every mode is sent."""
+    furnace_and_heat_pump = [OFF, COOL, HEAT, 5, 10, AUTO]
+    radio.config = {"MAV": sum(1 << mode for mode in furnace_and_heat_pump)}
+    await start(zone_status(mode=HEAT))
+    radio.take_log()
+
+    await climate(hass, "set_preset_mode", preset_mode="Heat Pump")
+    assert radio.take_log() == [
+        change(zone=0, power=1, mode=5),
         "disconnect",
         *status_exchange(),
     ]
