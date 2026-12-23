@@ -13,6 +13,16 @@ from .const import DOMAIN
 # The parts of the raw status that are known to hold nothing private. Anything
 # else is listed by name and type only, because firmware can add fields.
 SAFE_STATUS_KEYS = {"Type", "RT", "REV", "PRM", "Z_sts", "hA"}
+# The same for a zone's configuration: its modes, setpoint limits, and fans
+SAFE_CONFIG_KEYS = {"Zone", "MAV", "MA", "SPL", "FA"}
+
+
+def _redact(reply: dict[str, Any], safe: set[str]) -> dict[str, Any]:
+    """Return a reply with only its safe values."""
+    return {
+        key: value if key in safe else f"**REDACTED** ({type(value).__name__})"
+        for key, value in reply.items()
+    }
 
 
 async def async_get_config_entry_diagnostics(
@@ -38,10 +48,9 @@ async def async_get_config_entry_diagnostics(
             if data and data._last_status_time > 0
             else None
         ),
-        "status": {
-            key: value
-            if key in SAFE_STATUS_KEYS
-            else f"**REDACTED** ({type(value).__name__})"
-            for key, value in status.items()
+        "status": _redact(status, SAFE_STATUS_KEYS),
+        "zone_configs": {
+            zone: _redact(config["reply"], SAFE_CONFIG_KEYS)
+            for zone, config in (data.zone_configs if data else {}).items()
         },
     }

@@ -71,6 +71,16 @@ def status_exchange(zone: int = 0) -> list[Any]:
     ]
 
 
+def config_exchange(zone: int = 0) -> list[Any]:
+    """Return a configuration request, on the connection the status left open."""
+    return [
+        command(Type="Get Config", Zone=zone),
+        "disconnect",
+        *LOGIN,
+        "read",
+    ]
+
+
 def change(**changes: Any) -> tuple[str, str]:
     """Return a command that changes settings, as it is written."""
     return command(Type="Change", Changes=changes)
@@ -82,6 +92,9 @@ class Radio:
     def __init__(self) -> None:
         """Start with nothing connected."""
         self.zones: dict[str, list[int]] = {}
+        # Set to False to act like firmware that does not know "Get Config"
+        self.knows_config = True
+        self.last_command: dict[str, Any] = {}
         self.log: list[Any] = []
         self.mistakes: list[str] = []
         self.failures: list[str] = []
@@ -165,15 +178,22 @@ class RadioClient:
             return
         # The exact text, except for the current time
         text = bytes(data).decode()
+        self.radio.last_command = json.loads(text)
         self.radio.log.append((name, re.sub(r'"TM": \d{10}(?=\D)', '"TM": 0', text)))
 
     async def read_gatt_char(self, characteristic: Any, **_kwargs: Any) -> bytearray:
-        """Return the status."""
+        """Return the reply to the last command."""
         if isinstance(characteristic, str):  # Older versions of bleak
             characteristic = self.services.get_characteristic(characteristic)
         if not self.logged_in or characteristic.name != "reply":
             self.radio.refuse("read before the password, or in the wrong place")
         self.radio.log.append("read")
+        last = self.radio.last_command
+        if last["Type"] == "Get Config" and self.radio.knows_config:
+            config = {"Zone": last["Zone"]}
+            return bytearray(
+                json.dumps({"Type": "Response", "RT": "Config", "CFG": config}).encode()
+            )
         return bytearray(
             json.dumps(
                 {
@@ -267,13 +287,30 @@ async def climate(hass, action: str, zone: int = 0, **values: Any) -> None:
 async def test_status(hass, radio, start) -> None:
     """The reply is read on a second connection, which then stays open."""
     await start(zone_status(cool_sp=72, ambient=75))
-    assert radio.take_log() == status_exchange()
+    assert radio.take_log() == [*status_exchange(), *config_exchange()]
     assert radio.connection
 
     (state,) = hass.states.async_all("climate")
     assert state.state == "cool"
     assert state.attributes["temperature"] == 72
     assert state.attributes["current_temperature"] == 75
+
+
+async def test_unknown_config_request(hass, radio, start) -> None:
+    """Firmware that does not know the request is asked three times in all."""
+    radio.knows_config = False
+    await start(zone_status())
+    log = radio.take_log()
+    for _ in range(3):
+        await climate(hass, "set_hvac_mode", hvac_mode="cool")
+        log += radio.take_log()
+    turn_on = [change(zone=0, power=1, mode=2), "disconnect", *status_exchange()]
+    assert log == [
+        *[*status_exchange(), *config_exchange()],
+        *[*turn_on, *config_exchange()],
+        *[*turn_on, *config_exchange()],
+        *turn_on,
+    ]
 
 
 async def test_adding_a_thermostat(hass, radio) -> None:
@@ -290,7 +327,7 @@ async def test_adding_a_thermostat(hass, radio) -> None:
         flow["flow_id"], {CONF_USERNAME: "user@example.com", CONF_PASSWORD: PASSWORD}
     )
     await hass.async_block_till_done()
-    assert radio.take_log() == status_exchange()
+    assert radio.take_log() == [*status_exchange(), *config_exchange()]
 
 
 OFF, FAN, COOL, HEAT, DRY, AUTO = 0, 1, 2, 4, 6, 11
@@ -357,7 +394,11 @@ async def test_no_setpoint(hass, radio, start, mode) -> None:
 async def test_two_zones(hass, radio, start) -> None:
     """One status covers every zone, and a command names its zone."""
     await start(zone_status(), zone_status())
-    assert radio.take_log() == status_exchange()
+    assert radio.take_log() == [
+        *status_exchange(),
+        *config_exchange(zone=0),
+        *config_exchange(zone=1),
+    ]
 
     await climate(hass, "set_temperature", zone=1, temperature=74)
     assert radio.take_log() == [

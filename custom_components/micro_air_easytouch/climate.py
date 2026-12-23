@@ -16,7 +16,7 @@ from homeassistant.components.climate import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -86,6 +86,7 @@ async def async_setup_entry(
     # Probe device for available zones
     try:
         available_zones = await data.get_available_zones(hass, ble_device)
+        await data.fetch_zone_configs(hass, ble_device)
         _LOGGER.info("Detected zones for device %s: %s", mac_address, available_zones)
         if len(available_zones) <= 1:
             # Single-zone device: keep whichever entity identity is already
@@ -287,6 +288,7 @@ class MicroAirEasyTouchClimate(ClimateEntity):
                 self.hass, ble_device, self._zone, max_age=STATE_MAX_AGE_SECONDS
             )
             if full_data:
+                await self._data.fetch_zone_configs(self.hass, ble_device)
                 # Get zone-specific data
                 if self._zone in full_data.get("zones", {}):
                     self._state = full_data["zones"][self._zone]
@@ -338,6 +340,40 @@ class MicroAirEasyTouchClimate(ClimateEntity):
         if self._zone_mode == HVACMode.AUTO:
             return self._state.get("autoHeat_sp")
         return None
+
+    @property
+    def _limits(self) -> tuple[float, float]:
+        """Return the setpoint range the thermostat accepts in this mode."""
+        config = self._data.zone_configs.get(self._zone, {})
+        default = (super().min_temp, super().max_temp)
+        cool = config.get("cool_limits", default)
+        heat = config.get("heat_limits", default)
+        if self._zone_mode in (HVACMode.COOL, HVACMode.DRY):
+            return cool
+        if self._zone_mode == HVACMode.HEAT:
+            return heat
+        return min(heat[0], cool[0]), max(heat[1], cool[1])
+
+    @property
+    def min_temp(self) -> float:
+        """Return the lowest setpoint."""
+        return self._limits[0]
+
+    @property
+    def max_temp(self) -> float:
+        """Return the highest setpoint."""
+        return self._limits[1]
+
+    def _check_range(self, name: str, value: float) -> None:
+        """Raise if one end of an auto range is outside its own limits."""
+        config = self._data.zone_configs.get(self._zone, {})
+        low, high = config.get(f"{name}_limits", (value, value))
+        if not low <= value <= high:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key=f"{name}_setpoint_out_of_range",
+                translation_placeholders={"low": str(low), "high": str(high)},
+            )
 
     @property
     def hvac_mode(self) -> HVACMode:
@@ -409,7 +445,7 @@ class MicroAirEasyTouchClimate(ClimateEntity):
 
         changes = {}
         if ATTR_TEMPERATURE in kwargs:
-            temp = int(kwargs[ATTR_TEMPERATURE])
+            temp = round(kwargs[ATTR_TEMPERATURE])
             if self._zone_mode == HVACMode.COOL:
                 changes["cool_sp"] = temp
             elif self._zone_mode == HVACMode.HEAT:
@@ -417,8 +453,10 @@ class MicroAirEasyTouchClimate(ClimateEntity):
             elif self._zone_mode == HVACMode.DRY:
                 changes["dry_sp"] = temp
         elif "target_temp_high" in kwargs and "target_temp_low" in kwargs:
-            changes["autoCool_sp"] = int(kwargs["target_temp_high"])
-            changes["autoHeat_sp"] = int(kwargs["target_temp_low"])
+            changes["autoCool_sp"] = round(kwargs["target_temp_high"])
+            changes["autoHeat_sp"] = round(kwargs["target_temp_low"])
+            self._check_range("cool", changes["autoCool_sp"])
+            self._check_range("heat", changes["autoHeat_sp"])
 
         if not changes:
             _LOGGER.debug("Zone %s has no setpoint to change", self._zone)
