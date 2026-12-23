@@ -328,3 +328,58 @@ async def test_source_chosen_while_system_power_is_off(hass, thermostat, zone):
 
     await _call(hass, "set_hvac_mode", entity, hvac_mode="heat")
     assert thermostat.changes == [{"zone": 0, "power": 1, "mode": 5}]
+
+
+async def test_set_temperature_uses_the_chosen_source(hass, thermostat, zone):
+    """A mode given with a temperature goes to the chosen source, not a furnace."""
+    entity = await zone(0, 2, 4, 5, 10, 11)
+    await _call(hass, "set_preset_mode", entity, preset_mode="Heat Pump")
+    await _call(hass, "set_temperature", entity, hvac_mode="heat", temperature=68)
+    await _call(
+        hass,
+        "set_temperature",
+        entity,
+        hvac_mode="auto",
+        target_temp_low=66,
+        target_temp_high=75,
+    )
+    assert thermostat.changes == [
+        {"zone": 0, "power": 1, "mode": 5, "heat_sp": 68},
+        {"zone": 0, "power": 1, "mode": 10, "autoCool_sp": 75, "autoHeat_sp": 66},
+    ]
+
+
+async def test_set_temperature_never_switches_to_another_source(hass, thermostat, zone):
+    """Auto is refused when the chosen source has no auto mode."""
+    entity = await zone(0, 2, 4, 5, 11, now=5)
+    with pytest.raises(ServiceValidationError, match="Heat Pump is not available"):
+        await _call(
+            hass,
+            "set_temperature",
+            entity,
+            hvac_mode="auto",
+            target_temp_low=66,
+            target_temp_high=75,
+        )
+    assert thermostat.changes == []
+
+
+async def test_choice_while_a_temperature_and_heat_are_pending(hass, thermostat, zone):
+    """A source chosen before set_temperature is delivered still reaches the zone."""
+    entity = await zone(0, 2, 4, 5, now=2)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    data = hass.data[DOMAIN][entry.entry_id]["data"]
+    async with data.lock:
+        heat = hass.async_create_task(
+            _call(hass, "set_temperature", entity, hvac_mode="heat", temperature=68)
+        )
+        await asyncio.sleep(0.01)
+        choice = hass.async_create_task(
+            _call(hass, "set_preset_mode", entity, preset_mode="Heat Pump")
+        )
+        await asyncio.sleep(0.01)
+        thermostat.status["Z_sts"]["0"] = zone_status(mode=5)
+    await heat
+    await choice
+    assert [change["mode"] for change in thermostat.changes] == [4, 5]
+    assert hass.states.get(entity).attributes["preset_mode"] == "Heat Pump"

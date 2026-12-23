@@ -55,6 +55,9 @@
     "heat_setpoint_out_of_range": {
       "message": "The heating setpoint must be between {low} and {high} °F."
     },
+    "mode_not_available": {
+      "message": "{mode} mode is not available on this thermostat."
+    },
     "heat_source_not_in_mode": {
       "message": "{source} is not available in {mode} mode."
     },
