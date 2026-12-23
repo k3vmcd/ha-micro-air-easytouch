@@ -399,8 +399,6 @@ class MicroAirEasyTouchClimate(ClimateEntity):
             _LOGGER.error("Could not find BLE device")
             return
 
-        # "power" is system-wide, so it is left out here: changing a setpoint
-        # must not switch the whole system on.
         changes = {}
         if ATTR_TEMPERATURE in kwargs:
             temp = int(kwargs[ATTR_TEMPERATURE])
@@ -417,7 +415,12 @@ class MicroAirEasyTouchClimate(ClimateEntity):
         if not changes:
             _LOGGER.debug("Zone %s has no setpoint to change", self._zone)
             return
-        message = {"Type": "Change", "Changes": {"zone": self._zone, **changes}}
+        target = {"zone": self._zone}
+        if self._data.current_state.get("system_power") is not False:
+            # "power" is system-wide, so it is left out while the system is off:
+            # changing a setpoint must not switch every zone on.
+            target["power"] = 1
+        message = {"Type": "Change", "Changes": target | changes}
         await self._data.send_command(self.hass, ble_device, message)
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
@@ -429,13 +432,14 @@ class MicroAirEasyTouchClimate(ClimateEntity):
 
         mode = HA_MODE_TO_EASY_MODE.get(hvac_mode)
         if mode is not None:
-            changes = {"zone": self._zone, "mode": mode}
+            changes = {"zone": self._zone}
             if hvac_mode != HVACMode.OFF:
                 changes["power"] = 1
             elif len(self._data.known_zones) == 1:
                 # "power" is system-wide. Only a single-zone unit may use it to
                 # turn off, otherwise every other zone would stop as well.
                 changes["power"] = 0
+            changes["mode"] = mode
             message = {"Type": "Change", "Changes": changes}
             await self._data.send_command(self.hass, ble_device, message)
 
