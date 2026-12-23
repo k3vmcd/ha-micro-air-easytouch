@@ -56,6 +56,21 @@ async def test_away_mode_needs_firmware_support(hass, thermostat, setup_integrat
     assert keys == {"system_power", "schedule"}
 
 
+async def test_system_power_needs_more_than_one_zone(
+    hass, thermostat, setup_integration, refresh
+):
+    """With one zone, its climate entity already turns the system off."""
+    second = thermostat.status["Z_sts"].pop("1")
+    entry = await setup_integration()
+    (switch,) = hass.states.async_entity_ids("switch")
+    assert switch.endswith("schedule")
+
+    # A status can miss a zone, so the switch can also come later
+    thermostat.status["Z_sts"]["1"] = second
+    await refresh(entry)
+    assert len(hass.states.async_entity_ids("switch")) == 2
+
+
 async def test_failed_command_is_reported(
     hass, thermostat, setup_integration, entity_id, monkeypatch
 ):

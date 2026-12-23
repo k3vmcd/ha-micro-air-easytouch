@@ -9,6 +9,7 @@ from typing import Any
 from homeassistant.components.bluetooth import async_ble_device_from_address
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import DeviceInfo
@@ -39,11 +40,14 @@ SWITCHES = (
         icon="mdi:power",
         flag=SYSTEM_FLAG_POWER,
         changes=lambda on: {"power": int(on)},
+        # With one zone, turning its climate entity off does the same
+        supported=lambda state: len(state["available_zones"]) > 1,
     ),
     MicroAirEasyTouchSwitchDescription(
         key="schedule",
         translation_key="schedule",
         icon="mdi:calendar-clock",
+        entity_category=EntityCategory.CONFIG,
         flag=SYSTEM_FLAG_SCHEDULE,
         changes=lambda on: {"clockFlags": 2 if on else 0, "Schedule": int(on)},
     ),

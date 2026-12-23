@@ -493,7 +493,7 @@ async def test_set_location(hass, radio, start, latitude, longitude) -> None:
 )
 async def test_switches(hass, radio, start, switch, on, off) -> None:
     """A switch writes one command, on the open connection or a new one."""
-    await start(zone_status())
+    await start(zone_status(), zone_status())
     radio.take_log()
 
     (entity_id,) = (
