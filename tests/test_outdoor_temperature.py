@@ -73,3 +73,8 @@ async def test_unavailable_while_thermostat_does_not_answer(
         await async_update_entity(hass, zone)
         await hass.async_block_till_done()
     assert hass.states.get(entity).state == "unavailable"
+
+    # Back in range right away, so not a cached status
+    await async_update_entity(hass, zone)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity).state == "61"
