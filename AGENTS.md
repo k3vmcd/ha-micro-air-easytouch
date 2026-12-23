@@ -8,10 +8,19 @@ A Home Assistant custom integration for the Micro-Air EasyTouch RV thermostat ov
 - Existing states and action names, without calling it a breaking change in the pull request.
 - The minimum Home Assistant version in `hacs.json`. The tests run on it and on the newest release.
 
+## Bluetooth
+
+The connection code in `parser.py` was worked out on a real thermostat, and small changes break it. Don't change how it connects, logs in, writes, reads, waits, or disconnects as part of other work. A change there needs its own pull request, which says how it was tried on a real thermostat.
+
+- Follow [Home Assistant's Bluetooth documentation](https://contributors.home-assistant.io/core/integrations/bluetooth/). Read it before you change anything here, because it changes.
+- Get the device from `async_ble_device_from_address`, just before each exchange. Connect only through `establish_connection` with `BleakClientWithServiceCache`. Never create a `BleakClient` or `BleakScanner`, and never connect by address.
+- Home Assistant replaces bleak's client with its own (`habluetooth/wrappers.py`), so bleak's documentation and examples don't always apply. Errors are caught and logged, so a call that doesn't exist looks like a thermostat that doesn't answer.
+- `tests/test_bluetooth.py` runs Home Assistant's own Bluetooth code and compares the whole exchange with version 0.3.0. If it fails, fix the change and not the test. Give a new command its own case there.
+
 ## The protocol
 
 - Commands are JSON, written to one characteristic. The reply is read from another.
-- The thermostat accepts one Bluetooth connection at a time. Every exchange holds the lock in `parser.py`. Reading a status leaves the connection open, so call `disconnect` on a parser that you stop using.
+- The thermostat accepts one Bluetooth connection at a time. Every exchange holds the lock in `parser.py`. Reading a status leaves the connection open, and the next command uses and closes it.
 - `power` is system-wide. Sending `power: 0` stops every zone. To turn one zone off, send that zone's `mode: 0`.
 - `Z_sts` in the status holds 16 values for each zone. Value 10 is the mode that is set, 12 is the room temperature, and 15 holds flags for what is running now.
 - `PRM[1]` holds system-wide flags: 8 is power, 16 is schedule, and 64 is away.
@@ -19,7 +28,7 @@ A Home Assistant custom integration for the Micro-Air EasyTouch RV thermostat ov
 - The thermostat doesn't report a wrong password. It just doesn't answer.
 - Firmware can add fields. Unknown modes and missing values must not raise an error or show as Off.
 
-These come from observing the thermostat and its app. The simulated thermostat in `tests/conftest.py` repeats the same understanding, so passing tests don't prove what a real unit does.
+These come from observing the thermostat and its app. The simulated thermostat in `tests/conftest.py` repeats the same understanding, so passing tests show that nothing changed, not that something new works on a real unit.
 
 ## Conventions
 

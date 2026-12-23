@@ -1,0 +1,481 @@
+"""The Bluetooth exchange with the thermostat, exactly as version 0.3.0 does it.
+
+Nothing in the integration is replaced here. Its code talks to Home Assistant's
+own Bluetooth manager and client, and only the radio below them is a fake.
+
+The expected exchanges were recorded from version 0.3.0, which works on real
+thermostats. When one of these tests fails, the change alters what is sent to
+the thermostat, or how. Fix the change. Only update the expected values when
+that is the purpose of the change, and it was tried on a real thermostat.
+"""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+import importlib
+import json
+import logging
+import re
+import sys
+from collections.abc import Callable
+from contextlib import suppress
+from pathlib import Path
+from time import monotonic
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import patch
+from uuid import UUID
+
+import custom_components
+import habluetooth
+import pytest
+from bleak.exc import BleakError
+from habluetooth.wrappers import HaBleakClientWrapper
+from homeassistant.components.bluetooth import (
+    HaBluetoothConnector,
+    async_register_scanner,
+)
+from homeassistant.config_entries import HANDLERS
+from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
+
+from .conftest import DOMAIN, MAC, PACKAGE, MockConfigEntry, zone_status
+
+PROXY = "11:22:33:44:55:66"
+PASSWORD = "password"
+CHARACTERISTICS = {
+    "0000dd01-0000-1000-8000-00805f9b34fb": "password",
+    "0000ee01-0000-1000-8000-00805f9b34fb": "command",
+    "0000ff01-0000-1000-8000-00805f9b34fb": "reply",
+}
+LOGIN = ["connect", ("password", PASSWORD)]
+
+
+def command(**fields: Any) -> tuple[str, str]:
+    """Return a command as it is written. The order of the fields counts."""
+    return ("command", json.dumps(fields))
+
+
+def status_exchange(zone: int = 0) -> list[Any]:
+    """Return a status request, and the second connection that reads the reply."""
+    return [
+        *LOGIN,
+        command(Type="Get Status", Zone=zone, EM="user@example.com", TM=0),
+        "disconnect",
+        *LOGIN,
+        "read",
+    ]
+
+
+def change(**changes: Any) -> tuple[str, str]:
+    """Return a command that changes settings, as it is written."""
+    return command(Type="Change", Changes=changes)
+
+
+class Radio:
+    """A thermostat at the other end of the radio, stricter than a real one."""
+
+    def __init__(self) -> None:
+        """Start with nothing connected."""
+        self.zones: dict[str, list[int]] = {}
+        self.log: list[Any] = []
+        self.mistakes: list[str] = []
+        self.failures: list[str] = []
+        self.connection: RadioClient | None = None
+
+    def take_log(self) -> list[Any]:
+        """Return what happened since the last call."""
+        log, self.log = self.log, []
+        return log
+
+    def refuse(self, mistake: str) -> None:
+        """Record something that a real thermostat would not accept."""
+        self.mistakes.append(mistake)
+        raise BleakError(mistake)
+
+    def fails(self, step: str) -> bool:
+        """Return whether this step should fail once, as radio links do."""
+        if self.failures and self.failures[0] == step:
+            self.log.append(f"{step} failed")
+            return bool(self.failures.pop(0))
+        return False
+
+
+class Services(list):
+    """The parts of bleak's collection of services that its client uses."""
+
+    def get_characteristic(self, specifier: Any) -> Any:
+        """Return a characteristic of the thermostat, or None."""
+        name = CHARACTERISTICS.get(str(UUID(str(specifier))))
+        return name and SimpleNamespace(name=name, properties=["read", "write"])
+
+
+class RadioClient:
+    """What Home Assistant's client calls to reach an adapter or proxy."""
+
+    radio: Radio
+
+    def __init__(self, device: Any, **_kwargs: Any) -> None:
+        """Prepare a connection."""
+        self.address = device.address
+        self.mtu_size = 517
+        self.is_connected = False
+        self.logged_in = False
+        self.services: Any = None
+
+    async def connect(self, *_args: Any, **_kwargs: Any) -> bool:
+        """Connect, and find the characteristics."""
+        if self.radio.fails("connect"):
+            raise BleakError("connect failed")
+        self.radio.log.append("connect again" if self.radio.connection else "connect")
+        self.radio.connection = self
+        self.is_connected = True
+        self.services = Services(["service"])
+        return True
+
+    async def disconnect(self) -> bool:
+        """Disconnect."""
+        self.radio.log.append("disconnect")
+        self.radio.connection = None
+        self.is_connected = False
+        return True
+
+    async def write_gatt_char(
+        self, characteristic: Any, data: bytes, response: bool
+    ) -> None:
+        """Receive the password or a command."""
+        name = characteristic.name
+        if not self.is_connected:
+            self.radio.refuse("wrote without a connection")
+        if response is not True:
+            self.radio.refuse("wrote without asking for a response")
+        if name == "command" and not self.logged_in:
+            self.radio.refuse("sent a command before the password")
+        if self.radio.fails(name):
+            self.is_connected = False
+            self.radio.connection = None
+            raise BleakError(f"{name} failed")
+        if name == "password":
+            self.logged_in = True
+            self.radio.log.append((name, bytes(data).decode()))
+            return
+        # The exact text, except for the current time
+        text = bytes(data).decode()
+        self.radio.log.append((name, re.sub(r'"TM": \d{10}(?=\D)', '"TM": 0', text)))
+
+    async def read_gatt_char(self, characteristic: Any, **_kwargs: Any) -> bytearray:
+        """Return the status."""
+        if isinstance(characteristic, str):  # Older versions of bleak
+            characteristic = self.services.get_characteristic(characteristic)
+        if not self.logged_in or characteristic.name != "reply":
+            self.radio.refuse("read before the password, or in the wrong place")
+        self.radio.log.append("read")
+        return bytearray(
+            json.dumps(
+                {
+                    "Type": "Response",
+                    "RT": "Status",
+                    "SN": "350000000000",
+                    "PRM": [0, 11, 255, 75],
+                    "Z_sts": self.radio.zones,
+                }
+            ).encode()
+        )
+
+
+@pytest.fixture
+async def radio(hass, enable_bluetooth, monkeypatch, caplog):
+    """Put a thermostat in range of a Bluetooth proxy."""
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    radio = Radio()
+
+    # Home Assistant replaces bleak's classes when Bluetooth starts, and imports
+    # this integration after that. Import it again to get the same order.
+    with patch.dict(sys.modules), patch.dict(HANDLERS):
+        HANDLERS.pop(DOMAIN, None)
+        monkeypatch.delattr(custom_components, DOMAIN)
+        for name in [name for name in sys.modules if name.startswith(PACKAGE)]:
+            del sys.modules[name]
+        parser = importlib.import_module(f"{PACKAGE}.{DOMAIN}.parser")
+        importlib.import_module(f"{PACKAGE}.config_flow")
+
+        # Waits in the integration's own code are recorded instead of waited for
+        async def wait(seconds: float) -> None:
+            radio.log.append(f"wait {seconds:g}")
+
+        monkeypatch.setattr(
+            parser, "asyncio", SimpleNamespace(sleep=wait, Lock=asyncio.Lock)
+        )
+
+        client = type("Client", (RadioClient,), {"radio": radio})
+        connector = HaBluetoothConnector(client, PROXY, lambda: True)
+        scanner = habluetooth.BaseHaRemoteScanner(PROXY, "proxy", connector, True)
+        stop_scanner = scanner.async_setup()
+        remove_scanner = async_register_scanner(hass, scanner)
+        scanner._async_on_advertisement(
+            MAC, -60, "EasyTouch1234", [], {}, {}, None, {}, monotonic()
+        )
+        await hass.async_block_till_done()
+
+        yield radio
+
+        await hass.async_block_till_done()
+        remove_scanner()
+        stop_scanner()
+
+    assert radio.mistakes == []
+    # Home Assistant logs a warning when an integration connects the wrong way
+    assert [
+        record.getMessage()
+        for record in caplog.get_records("call")
+        if record.levelno >= logging.WARNING and record.name.startswith("habluetooth")
+    ] == []
+
+
+@pytest.fixture
+def start(hass, radio) -> Callable:
+    """Return a function that sets a thermostat up."""
+
+    async def _start(*zones: list[int]) -> None:
+        radio.zones = {str(number): zone for number, zone in enumerate(zones)}
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            unique_id=MAC,
+            data={CONF_USERNAME: "user@example.com", CONF_PASSWORD: PASSWORD},
+        )
+        entry.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    return _start
+
+
+async def climate(hass, action: str, zone: int = 0, **values: Any) -> None:
+    """Call a climate action. Home Assistant then asks for the status."""
+    entity_id = hass.states.async_entity_ids("climate")[zone]
+    await hass.services.async_call(
+        "climate", action, {"entity_id": entity_id} | values, blocking=True
+    )
+
+
+async def test_status(hass, radio, start) -> None:
+    """The reply is read on a second connection, which then stays open."""
+    await start(zone_status(cool_sp=72, ambient=75))
+    assert radio.take_log() == status_exchange()
+    assert radio.connection
+
+    (state,) = hass.states.async_all("climate")
+    assert state.state == "cool"
+    assert state.attributes["temperature"] == 72
+    assert state.attributes["current_temperature"] == 75
+
+
+OFF, FAN, COOL, HEAT, DRY, AUTO = 0, 1, 2, 4, 6, 11
+
+
+@pytest.mark.parametrize(
+    ("mode", "action", "values", "expected"),
+    [
+        (COOL, "set_temperature", {"temperature": 71}, {"power": 1, "cool_sp": 71}),
+        (HEAT, "set_temperature", {"temperature": 65}, {"power": 1, "heat_sp": 65}),
+        (DRY, "set_temperature", {"temperature": 69}, {"power": 1, "dry_sp": 69}),
+        (
+            AUTO,
+            "set_temperature",
+            {"target_temp_high": 78, "target_temp_low": 66},
+            {"power": 1, "autoCool_sp": 78, "autoHeat_sp": 66},
+        ),
+        (OFF, "set_temperature", {"temperature": 70}, {"power": 1}),
+        (FAN, "set_temperature", {"temperature": 70}, {"power": 1}),
+        (COOL, "set_hvac_mode", {"hvac_mode": "off"}, {"power": 0, "mode": 0}),
+        (OFF, "set_hvac_mode", {"hvac_mode": "fan_only"}, {"power": 1, "mode": 1}),
+        (OFF, "set_hvac_mode", {"hvac_mode": "cool"}, {"power": 1, "mode": 2}),
+        (OFF, "set_hvac_mode", {"hvac_mode": "heat"}, {"power": 1, "mode": 4}),
+        (OFF, "set_hvac_mode", {"hvac_mode": "dry"}, {"power": 1, "mode": 6}),
+        (OFF, "set_hvac_mode", {"hvac_mode": "auto"}, {"power": 1, "mode": 11}),
+        (FAN, "set_fan_mode", {"fan_mode": "off"}, {"fanOnly": 0}),
+        (FAN, "set_fan_mode", {"fan_mode": "low"}, {"fanOnly": 1}),
+        (FAN, "set_fan_mode", {"fan_mode": "high"}, {"fanOnly": 2}),
+        (COOL, "set_fan_mode", {"fan_mode": "off"}, {"coolFan": 0}),
+        (COOL, "set_fan_mode", {"fan_mode": "low"}, {"coolFan": 1}),
+        (COOL, "set_fan_mode", {"fan_mode": "high"}, {"coolFan": 2}),
+        (COOL, "set_fan_mode", {"fan_mode": "auto"}, {"coolFan": 128}),
+        (HEAT, "set_fan_mode", {"fan_mode": "low"}, {"heatFan": 1}),
+        (AUTO, "set_fan_mode", {"fan_mode": "auto"}, {"autoFan": 128}),
+        (DRY, "set_fan_mode", {"fan_mode": "low"}, {}),
+    ],
+)
+async def test_climate_commands(
+    hass, radio, start, mode, action, values, expected
+) -> None:
+    """Each action writes one command on the open connection, and closes it."""
+    await start(zone_status(mode=mode))
+    radio.take_log()
+
+    await climate(hass, action, **values)
+    assert radio.take_log() == [
+        change(zone=0, **expected),
+        "disconnect",
+        *status_exchange(),
+    ]
+
+
+async def test_two_zones(hass, radio, start) -> None:
+    """One status covers every zone, and a command names its zone."""
+    await start(zone_status(), zone_status())
+    assert radio.take_log() == status_exchange()
+
+    await climate(hass, "set_temperature", zone=1, temperature=74)
+    assert radio.take_log() == [
+        change(zone=1, power=1, cool_sp=74),
+        "disconnect",
+        *status_exchange(zone=1),
+    ]
+
+    await climate(hass, "set_hvac_mode", zone=1, hvac_mode="off")
+    assert radio.take_log() == [
+        change(zone=1, power=0, mode=0),
+        "disconnect",
+        *status_exchange(zone=1),
+    ]
+
+
+async def test_set_location(hass, radio, start) -> None:
+    """The location is a status request with the coordinates as text."""
+    await start(zone_status())
+    radio.take_log()
+
+    await hass.services.async_call(
+        DOMAIN,
+        "set_location",
+        {"address": MAC, "latitude": 40, "longitude": -74},
+        blocking=True,
+    )
+    assert radio.take_log() == [
+        command(Type="Get Status", Zone=0, LAT="40.00000", LON="-74.00000", TM=0),
+        "disconnect",
+    ]
+
+
+async def test_reboot(hass, radio, start) -> None:
+    """The reboot command goes out on a new connection."""
+    await start(zone_status())
+    radio.take_log()
+
+    (button,) = hass.states.async_entity_ids("button")
+    await hass.services.async_call(
+        "button", "press", {"entity_id": button}, blocking=True
+    )
+    assert radio.take_log() == [
+        "connect again",
+        ("password", PASSWORD),
+        change(zone=0, reset=" OK"),
+        "disconnect",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("failure", "recovery"),
+    [
+        ("connect", ["connect failed", *LOGIN]),
+        (
+            "password",
+            [
+                "connect",
+                "password failed",
+                "wait 2",
+                "wait 1",
+                "connect",
+                "wait 0.5",
+                ("password", PASSWORD),
+            ],
+        ),
+        ("command", [*LOGIN, "command failed", *LOGIN, "wait 1"]),
+    ],
+)
+async def test_retries(hass, radio, start, failure, recovery) -> None:
+    """A step that fails once is tried again, and the command still arrives."""
+    await start(zone_status())
+    await radio.connection.disconnect()
+    radio.take_log()
+
+    radio.failures = [failure]
+    await climate(hass, "set_hvac_mode", hvac_mode="off")
+    turn_off = change(zone=0, power=0, mode=0)
+    log = radio.take_log()
+    assert log[: len(recovery) + 2] == [*recovery, turn_off, "disconnect"]
+    assert log.count(turn_off) == 1
+
+
+async def test_gives_up(hass, radio, start) -> None:
+    """A command that keeps failing is tried three times."""
+    await start(zone_status())
+    await radio.connection.disconnect()
+    radio.take_log()
+
+    radio.failures = ["command"] * 3
+    with suppress(HomeAssistantError):
+        await climate(hass, "set_hvac_mode", hvac_mode="off")
+    assert radio.take_log() == [
+        *[*LOGIN, "command failed"],
+        *[*LOGIN, "wait 1", "command failed"],
+        *[*LOGIN, "wait 2", "command failed"],
+    ]
+
+
+def test_uses_home_assistants_bluetooth() -> None:
+    """The code connects the way Home Assistant documents, with calls that exist.
+
+    Errors while talking to the thermostat are caught and logged, so a call that
+    does not exist would otherwise only show as a thermostat that never answers.
+    https://contributors.home-assistant.io/core/integrations/bluetooth/
+    """
+    allowed = {
+        "bleak": {"BLEDevice"},
+        "bleak.backends.device": {"BLEDevice"},
+        "bleak.exc": {"BleakDBusError", "BleakError"},
+        "bleak_retry_connector": {
+            "BleakClientWithServiceCache",
+            "establish_connection",
+            "retry_bluetooth_connection_error",
+        },
+    }
+    # In 0.3.0, in a branch for a connection without services. It has no effect
+    # there except to end that attempt. Remove it when that code next changes.
+    known_missing = {"discover_services"}
+
+    problems = []
+    client_calls = set()
+    for path in sorted(Path("custom_components", DOMAIN).rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text())):
+            where = f"{path}:{getattr(node, 'lineno', 0)}"
+            if isinstance(node, ast.Import):
+                problems += [
+                    f"{where} imports {name.name}"
+                    for name in node.names
+                    if name.name.startswith(("bleak", "habluetooth"))
+                ]
+            elif isinstance(node, ast.ImportFrom) and (node.module or "").startswith(
+                ("bleak", "habluetooth")
+            ):
+                problems += [
+                    f"{where} imports {name.name} from {node.module}"
+                    for name in node.names
+                    if name.name not in allowed.get(node.module, set())
+                ]
+            elif isinstance(node, ast.Call):
+                called = ast.unparse(node.func)
+                if called.endswith(("BLEDevice", "BleakClientWithServiceCache")):
+                    problems.append(f"{where} creates {called} itself")
+            elif isinstance(node, ast.Attribute) and ast.unparse(node.value).endswith(
+                "client"
+            ):
+                client_calls.add(node.attr)
+
+    assert problems == []
+    assert "write_gatt_char" in client_calls
+    missing = {name for name in client_calls if not hasattr(HaBleakClientWrapper, name)}
+    assert missing <= known_missing
+    assert "connect" not in client_calls, "use establish_connection"
