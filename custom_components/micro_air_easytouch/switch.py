@@ -129,9 +129,10 @@ class MicroAirEasyTouchSwitch(SwitchEntity):
     def _handle_data_update(self) -> None:
         """Read this switch's flag from the shared device state."""
         flags = self._data.current_state.get("system_flags")
-        if flags is not None:
-            self._attr_is_on = bool(flags & self.entity_description.flag)
-            self.async_write_ha_state()
+        self._attr_is_on = (
+            None if flags is None else bool(flags & self.entity_description.flag)
+        )
+        self.async_write_ha_state()
 
     async def async_added_to_hass(self) -> None:
         """Follow the shared device state."""

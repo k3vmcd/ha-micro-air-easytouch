@@ -88,6 +88,8 @@ async def test_unavailable_while_thermostat_does_not_answer(
     status, thermostat.status = thermostat.status, {}
     await refresh(entry)
     assert hass.states.get(entity).state == "unavailable"
+    zones = [state.state for state in hass.states.async_all("climate")]
+    assert zones == ["unavailable", "unavailable"]
     thermostat.status = status
     await refresh(entry)
     assert hass.states.get(entity).state == "on"
@@ -104,3 +106,15 @@ async def test_unavailable_while_thermostat_does_not_answer(
     await async_update_entity(hass, zone)
     await hass.async_block_till_done()
     assert hass.states.get(entity).state == "on"
+
+
+async def test_unknown_without_flags(
+    hass, thermostat, setup_integration, entity_id, refresh
+):
+    """A status without flags does not leave the last state showing."""
+    entry = await setup_integration()
+    switch = entity_id("switch", "system_power")
+    assert hass.states.get(switch).state == "on"
+    del thermostat.status["PRM"]
+    await refresh(entry)
+    assert hass.states.get(switch).state == "unknown"
