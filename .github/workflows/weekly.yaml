@@ -1,4 +1,5 @@
-# Finds out when a new Home Assistant version breaks the integration.
+# Finds out when a new Home Assistant version, or a new hassfest or HACS rule,
+# breaks the integration.
 #
 # GitHub turns scheduled workflows off after 60 days without activity in the
 # repository. Keep the schedule out of checks.yaml, so that pull requests are
@@ -39,10 +40,19 @@ jobs:
           persist-credentials: false
       - uses: home-assistant/actions/hassfest@master
 
+  hacs:
+    name: HACS validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: hacs/action@main
+        with:
+          category: integration
+
   report:
     name: Report a failure
     if: failure()
-    needs: [tests, hassfest]
+    needs: [tests, hassfest, hacs]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

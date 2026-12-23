@@ -54,8 +54,6 @@ jobs:
       - uses: hacs/action@main
         with:
           category: integration
-          # Remove this once the integration has a brand folder with an icon.
-          ignore: brands
 
   # The one check to require in the branch rules for main.
   all:

@@ -58,7 +58,7 @@ Since this is a Bluetooth thermostat integration, complete end-to-end testing re
 ### CI Validation
 The repository uses GitHub Actions workflows:
 - `.github/workflows/checks.yaml` - Runs the tests, lint, hassfest, and HACS validation on every pull request
-- `.github/workflows/weekly.yaml` - Runs the tests and hassfest against new Home Assistant versions
+- `.github/workflows/weekly.yaml` - Runs the tests, hassfest, and HACS validation against new Home Assistant versions
 
 Run the tests locally with `scripts/test`.
 
