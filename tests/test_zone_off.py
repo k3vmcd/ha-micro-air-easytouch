@@ -84,3 +84,17 @@ async def test_setpoint_does_not_touch_power(
     await refresh(entry)
     await _call(hass, "set_temperature", zone, temperature=70)
     assert thermostat.changes == []
+
+
+async def test_setpoint_while_system_power_is_off(
+    hass, thermostat, setup_integration, entity_id
+):
+    """The zone's setpoint can be read and changed without powering on."""
+    thermostat.status["PRM"][1] = SYSTEM_OFF
+    await setup_integration()
+    zone = entity_id("climate", "climate_zone_0")
+    state = hass.states.get(zone)
+    assert state.state == "off"
+    assert state.attributes["temperature"] is not None
+    await _call(hass, "set_temperature", zone, temperature=74)
+    assert thermostat.changes == [{"zone": 0, "cool_sp": 74}]
