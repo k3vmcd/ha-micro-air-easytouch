@@ -413,7 +413,7 @@ class MicroAirEasyTouchClimate(ClimateEntity):
 
         changes = {"zone": self._zone, "power": 1}
         if ATTR_TEMPERATURE in kwargs:
-            temp = int(kwargs[ATTR_TEMPERATURE])
+            temp = round(kwargs[ATTR_TEMPERATURE])
             if self.hvac_mode == HVACMode.COOL:
                 changes["cool_sp"] = temp
             elif self.hvac_mode == HVACMode.HEAT:
@@ -421,8 +421,8 @@ class MicroAirEasyTouchClimate(ClimateEntity):
             elif self.hvac_mode == HVACMode.DRY:
                 changes["dry_sp"] = temp
         elif "target_temp_high" in kwargs and "target_temp_low" in kwargs:
-            changes["autoCool_sp"] = int(kwargs["target_temp_high"])
-            changes["autoHeat_sp"] = int(kwargs["target_temp_low"])
+            changes["autoCool_sp"] = round(kwargs["target_temp_high"])
+            changes["autoHeat_sp"] = round(kwargs["target_temp_low"])
             self._check_range("cooling", changes["autoCool_sp"], "cool_limits")
             self._check_range("heating", changes["autoHeat_sp"], "heat_limits")
 

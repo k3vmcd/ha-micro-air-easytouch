@@ -2,6 +2,7 @@
 
 import pytest
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.util.unit_system import METRIC_SYSTEM
 
 from .conftest import zone_status
 
@@ -78,3 +79,26 @@ async def test_auto_range_checks_both_ends(
     await _set(45, 75)
     assert thermostat.changes[0]["autoHeat_sp"] == 45
     assert thermostat.changes[0]["autoCool_sp"] == 75
+
+
+async def test_auto_range_is_rounded_first(
+    hass, thermostat, setup_integration, entity_id
+):
+    """A Celsius setpoint just under a whole °F still reaches the minimum."""
+    config = CONFIG | {"SPL": [65, 80, 50, 75]}
+    thermostat.configs = {0: config, 1: config}
+    thermostat.status["Z_sts"]["0"] = zone_status(mode=11)
+    await setup_integration()
+    hass.config.units = METRIC_SYSTEM
+    await hass.services.async_call(
+        "climate",
+        "set_temperature",
+        {
+            "entity_id": entity_id("climate", "climate_zone_0"),
+            "target_temp_low": 15,
+            "target_temp_high": 18.3,  # 64.94 °F
+        },
+        blocking=True,
+    )
+    assert thermostat.changes[0]["autoHeat_sp"] == 59
+    assert thermostat.changes[0]["autoCool_sp"] == 65
