@@ -26,11 +26,17 @@ from homeassistant.helpers.restore_state import RestoredExtraData, RestoreEntity
 from .const import DOMAIN
 from .micro_air_easytouch.const import (
     EASY_MODE_TO_HA_MODE,
-    FAN_MODES_FAN_ONLY,
-    FAN_MODES_REVERSE,
     HA_MODE_TO_EASY_MODE,
     HEAT_SOURCES,
     MODE_TO_HEAT_SOURCE,
+)
+from .micro_air_easytouch.fan import (
+    DEFAULT_FAN_CONFIG,
+    DEFAULT_FAN_ONLY_CONFIG,
+    FAN_CYCLED,
+    FAN_SETTINGS,
+    fan_mode_name,
+    fan_options,
 )
 from .micro_air_easytouch.parser import MicroAirEasyTouchBluetoothDeviceData
 
@@ -133,6 +139,8 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
     """Representation of MicroAirEasyTouch Climate."""
 
     _attr_has_entity_name = True
+    # Finds the names and icons of the fan modes in translations and icons.json
+    _attr_translation_key = "zone"
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
@@ -143,18 +151,6 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
     _attr_temperature_unit = UnitOfTemperature.FAHRENHEIT
     _attr_should_poll = True
 
-    # Map our modes to Home Assistant fan icons
-    _FAN_MODE_ICONS = {
-        "off": "mdi:fan-off",
-        "low": "mdi:fan-speed-1",
-        "high": "mdi:fan-speed-3",
-        "manualL": "mdi:fan-speed-1",
-        "manualH": "mdi:fan-speed-3",
-        "cycledL": "mdi:fan-clock",
-        "cycledH": "mdi:fan-clock",
-        "full auto": "mdi:fan-auto",
-    }
-
     # Map HVAC modes to icons
     _HVAC_MODE_ICONS = {
         HVACMode.OFF: "mdi:power",
@@ -163,24 +159,6 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
         HVACMode.AUTO: "mdi:autorenew",
         HVACMode.FAN_ONLY: "mdi:fan",
         HVACMode.DRY: "mdi:water-percent",
-    }
-
-    # Map device fan modes to Home Assistant standard names
-    _FAN_MODE_MAP = {
-        "off": "off",
-        "low": "low",
-        "manualL": "low",
-        "cycledL": "low",
-        "high": "high",
-        "manualH": "high",
-        "cycledH": "high",
-        "full auto": "auto",
-    }
-    _FAN_MODE_REVERSE_MAP = {
-        "off": [0],
-        "low": [1, 65],
-        "high": [2, 66],
-        "auto": [128],
     }
 
     def __init__(
@@ -235,18 +213,6 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
     def icon(self) -> str:
         """Return the entity icon."""
         return self._HVAC_MODE_ICONS.get(self.hvac_mode, "mdi:thermostat")
-
-    @property
-    def entity_picture(self) -> str | None:
-        """Return the entity picture."""
-        if self.fan_mode:
-            return f"mdi:{self._FAN_MODE_ICONS.get(self.fan_mode, 'fan')}"
-        return None
-
-    @property
-    def current_fan_icon(self) -> str:
-        """Return the icon to use for the current fan mode."""
-        return self._FAN_MODE_ICONS.get(self.fan_mode, "mdi:fan")
 
     @callback
     def _handle_data_update(self) -> None:
@@ -516,30 +482,33 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
         return HVACAction.IDLE
 
     @property
+    def _fan_options(self) -> dict[str, int]:
+        """Return the fan modes the zone offers in its current mode."""
+        mode_num = self._state.get("mode_num")
+        if mode_num not in FAN_SETTINGS:
+            return {}
+        fans = self._data.zone_configs.get(self._zone, {}).get("fans")
+        if fans and mode_num < len(fans) and fans[mode_num] is not None:
+            return fan_options(fans[mode_num])
+        config = DEFAULT_FAN_ONLY_CONFIG if mode_num == 1 else DEFAULT_FAN_CONFIG
+        # A speed that cycles now shows that the zone has cycled speeds
+        config |= (self._state.get(FAN_SETTINGS[mode_num][0]) or 0) & FAN_CYCLED
+        return fan_options(config)
+
+    @property
     def fan_mode(self) -> str | None:
-        """Return the current fan mode as a standard Home Assistant name."""
-        if self._zone_mode == HVACMode.FAN_ONLY:
-            fan_mode_num = self._state.get("fan_mode_num", 0)
-            mode = FAN_MODES_FAN_ONLY.get(fan_mode_num, "off")
-        elif self._zone_mode == HVACMode.COOL:
-            fan_mode_num = self._state.get("cool_fan_mode_num", 128)
-            mode = FAN_MODES_REVERSE.get(fan_mode_num, "full auto")
-        elif self._zone_mode == HVACMode.HEAT:
-            fan_mode_num = self._state.get("heat_fan_mode_num", 128)
-            mode = FAN_MODES_REVERSE.get(fan_mode_num, "full auto")
-        elif self._zone_mode == HVACMode.AUTO:
-            fan_mode_num = self._state.get("auto_fan_mode_num", 128)
-            mode = FAN_MODES_REVERSE.get(fan_mode_num, "full auto")
-        else:
-            mode = "full auto"
-        return self._FAN_MODE_MAP.get(mode, "auto")
+        """Return the current fan mode."""
+        status_key, _ = FAN_SETTINGS.get(self._state.get("mode_num"), (None, None))
+        value = self._state.get(status_key)
+        if value is None:
+            return None
+        speeds = max((v & 0x0F for v in self._fan_options.values()), default=0)
+        return fan_mode_name(value, speeds)
 
     @property
     def fan_modes(self) -> list[str]:
-        """Return available fan modes as standard Home Assistant names."""
-        if self._zone_mode == HVACMode.FAN_ONLY:
-            return ["off", "low", "high"]
-        return ["off", "low", "high", "auto"]
+        """Return available fan modes."""
+        return list(self._fan_options)
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature, and the mode if one is given."""
@@ -666,47 +635,22 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
         self.async_write_ha_state()
 
     async def async_set_fan_mode(self, fan_mode: str) -> None:
-        """Set new target fan mode using standard Home Assistant names."""
+        """Set new target fan mode."""
         ble_device = async_ble_device_from_address(self.hass, self._mac_address)
         if not ble_device:
             _LOGGER.error("Could not find BLE device")
             return
 
-        # Map standard name to device value
-        if self._zone_mode == HVACMode.FAN_ONLY:
-            if fan_mode == "off":
-                fan_value = 0
-            elif fan_mode == "low":
-                fan_value = 1
-            elif fan_mode == "high":
-                fan_value = 2
-            else:
-                fan_value = 0
-            message = {
-                "Type": "Change",
-                "Changes": {"zone": self._zone, "fanOnly": fan_value},
-            }
-            await self._data.send_command(self.hass, ble_device, message)
-        else:
-            if fan_mode == "off":
-                fan_value = 0
-            elif fan_mode == "low":
-                fan_value = 1  # manualL
-            elif fan_mode == "high":
-                fan_value = 2  # manualH
-            elif fan_mode == "auto":
-                fan_value = 128  # full auto
-            else:
-                fan_value = 128
-            changes = {"zone": self._zone}
-            if self._zone_mode == HVACMode.COOL:
-                changes["coolFan"] = fan_value
-            elif self._zone_mode == HVACMode.HEAT:
-                changes["heatFan"] = fan_value
-            elif self._zone_mode == HVACMode.AUTO:
-                changes["autoFan"] = fan_value
-            message = {"Type": "Change", "Changes": changes}
-            await self._data.send_command(self.hass, ble_device, message)
+        value = self._fan_options.get(fan_mode)
+        if value is None:
+            _LOGGER.error("Fan mode %s is not available in this mode", fan_mode)
+            return
+        _, command_key = FAN_SETTINGS[self._state["mode_num"]]
+        message = {
+            "Type": "Change",
+            "Changes": {"zone": self._zone, command_key: value},
+        }
+        await self._data.send_command(self.hass, ble_device, message)
 
     async def async_update(self) -> None:
         """Update the entity state on the regular poll cycle."""
