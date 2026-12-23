@@ -120,6 +120,11 @@ class MicroAirEasyTouchSwitch(SwitchEntity):
             model="Thermostat",
         )
 
+    @property
+    def available(self) -> bool:
+        """Return whether the thermostat answered the last status read."""
+        return self._data.available
+
     @callback
     def _handle_data_update(self) -> None:
         """Read this switch's flag from the shared device state."""
