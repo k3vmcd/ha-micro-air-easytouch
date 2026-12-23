@@ -68,6 +68,7 @@ async def test_each_mode_has_its_own_setting(
         (CYCLED | 2, ["low", "high", "cycled low", "cycled high"]),
         (OFF | 3, ["off", "low", "medium", "high"]),
         (OFF | 1, ["off", "on"]),
+        (OFF, ["off", "on"]),
         (FIXED | 2, ["high"]),
         (AUTO, ["auto"]),
         (4, ["speed 1", "speed 2", "speed 3", "speed 4"]),

@@ -53,6 +53,9 @@ def fan_mode_name(value: int, speeds: int) -> str:
 def fan_options(config: int) -> dict[str, int]:
     """Return the fan settings a mode's configuration allows, by name."""
     speeds = config & SPEED_MASK
+    if config == CONFIG_OFF:
+        # No speeds, only off or on. Reported for Aqua-Hot heat, for example.
+        speeds = 1
     if config & CONFIG_FIXED:
         values = [speeds]
     else:
