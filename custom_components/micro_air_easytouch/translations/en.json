@@ -39,6 +39,12 @@
     },
     "heat_setpoint_out_of_range": {
       "message": "The heating setpoint must be between {low} and {high} °F."
+    },
+    "heat_source_not_in_mode": {
+      "message": "{source} is not available in {mode} mode."
+    },
+    "chosen_heat_source_not_in_mode": {
+      "message": "{source} is not available in {mode} mode. Choose another preset while the zone is off or cooling."
     }
   },
   "services": {

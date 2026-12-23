@@ -446,8 +446,12 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
             if mode is None or (available is not None and mode not in available):
                 # Never fall back to a source that was not chosen
                 raise ServiceValidationError(
-                    f"{self._heat_source} is not available in {hvac_mode} mode. "
-                    "Choose another preset while the zone is off or cooling"
+                    translation_domain=DOMAIN,
+                    translation_key="chosen_heat_source_not_in_mode",
+                    translation_placeholders={
+                        "source": self._heat_source,
+                        "mode": hvac_mode,
+                    },
                 )
             return mode
         if available is None:
@@ -571,7 +575,9 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
             mode = HEAT_SOURCES[preset_mode][0 if hvac_mode == HVACMode.HEAT else 1]
             if mode not in (self._available_modes or ()):
                 raise ServiceValidationError(
-                    f"{preset_mode} is not available in {hvac_mode} mode"
+                    translation_domain=DOMAIN,
+                    translation_key="heat_source_not_in_mode",
+                    translation_placeholders={"source": preset_mode, "mode": hvac_mode},
                 )
             self._heat_source = preset_mode
             await self.async_set_hvac_mode(hvac_mode)
