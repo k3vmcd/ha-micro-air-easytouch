@@ -1,12 +1,15 @@
 """Service handlers for MicroAirEasyTouch integration."""
 from __future__ import annotations
 
+from functools import partial
 import logging
 import time
 import voluptuous as vol
 
 from homeassistant.components.bluetooth import async_ble_device_from_address
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 import homeassistant.helpers.config_validation as cv
 
 from .const import DOMAIN
@@ -23,63 +26,48 @@ SERVICE_SET_LOCATION_SCHEMA = vol.Schema(
     }
 )
 
-async def async_register_services(hass: HomeAssistant) -> None:
+async def _async_set_location(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Send the location that the thermostat shows the weather for."""
+    address = call.data["address"].strip().upper()
+
+    entry = hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, address)
+    if entry is None or entry.state is not ConfigEntryState.LOADED:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="unknown_address",
+            translation_placeholders={"address": address},
+        )
+
+    ble_device = async_ble_device_from_address(hass, address)
+    if not ble_device:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="not_in_range",
+            translation_placeholders={"address": address},
+        )
+
+    device_data: MicroAirEasyTouchBluetoothDeviceData = hass.data[DOMAIN][entry.entry_id]["data"]
+    command = {
+        "Type": "Get Status",
+        "Zone": 0,  # Location setting is global, not zone-specific
+        "LAT": f"{call.data['latitude']:.5f}",
+        "LON": f"{call.data['longitude']:.5f}",
+        "TM": int(time.time())
+    }
+    if not await device_data.send_command(hass, ble_device, command):
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="command_failed",
+            translation_placeholders={"address": address},
+        )
+    _LOGGER.debug("Sent a new location to %s", address)
+
+@callback
+def async_register_services(hass: HomeAssistant) -> None:
     """Register services for the MicroAirEasyTouch integration."""
-    async def handle_set_location(call: ServiceCall) -> None:
-        """Handle the set_location service call."""
-        address = call.data.get("address")
-        latitude = call.data.get("latitude")
-        longitude = call.data.get("longitude")
-
-        # Find the config entry by MAC address (unique_id)
-        config_entry = None
-        for entry in hass.config_entries.async_entries(DOMAIN):
-            if entry.unique_id == address:
-                config_entry = entry
-                break
-
-        if not config_entry:
-            _LOGGER.error("No MicroAirEasyTouch config entry found for address %s", address)
-            return
-
-        # Get the device data
-        device_data: MicroAirEasyTouchBluetoothDeviceData = hass.data[DOMAIN][config_entry.entry_id]["data"]
-        mac_address = config_entry.unique_id
-        assert mac_address is not None
-
-        # Get BLE device
-        ble_device = async_ble_device_from_address(hass, mac_address)
-        if not ble_device:
-            _LOGGER.error("Could not find BLE device for address %s", mac_address)
-            return
-
-        # Construct the command
-        command = {
-            "Type": "Get Status",
-            "Zone": 0,  # Location setting is global, not zone-specific
-            "LAT": f"{latitude:.5f}",
-            "LON": f"{longitude:.5f}",
-            "TM": int(time.time())
-        }
-
-        # Send the command
-        try:
-            success = await device_data.send_command(hass, ble_device, command)
-            if success:
-                _LOGGER.info("Successfully sent location (LAT: %s, LON: %s) to device %s", latitude, longitude, mac_address)
-            else:
-                _LOGGER.error("Failed to send location command to device %s", mac_address)
-        except Exception as e:
-            _LOGGER.error("Error sending location command to device %s: %s", mac_address, str(e))
-
-    # Register the service
     hass.services.async_register(
         DOMAIN,
         "set_location",
-        handle_set_location,
+        partial(_async_set_location, hass),
         schema=SERVICE_SET_LOCATION_SCHEMA,
     )
-
-async def async_unregister_services(hass: HomeAssistant) -> None:
-    """Unregister services for the MicroAirEasyTouch integration."""
-    hass.services.async_remove(DOMAIN, "set_location")
