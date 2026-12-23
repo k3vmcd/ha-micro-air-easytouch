@@ -360,9 +360,8 @@ OFF, FAN, COOL, HEAT, DRY, AUTO = 0, 1, 2, 4, 6, 11
         (COOL, "set_fan_mode", {"fan_mode": "low"}, {"coolFan": 1}),
         (COOL, "set_fan_mode", {"fan_mode": "high"}, {"coolFan": 2}),
         (COOL, "set_fan_mode", {"fan_mode": "auto"}, {"coolFan": 128}),
-        (HEAT, "set_fan_mode", {"fan_mode": "low"}, {"heatFan": 1}),
+        (HEAT, "set_fan_mode", {"fan_mode": "low"}, {"gasFan": 1}),
         (AUTO, "set_fan_mode", {"fan_mode": "auto"}, {"autoFan": 128}),
-        (DRY, "set_fan_mode", {"fan_mode": "low"}, {}),
     ],
 )
 async def test_climate_commands(
@@ -378,6 +377,16 @@ async def test_climate_commands(
         "disconnect",
         *status_exchange(),
     ]
+
+
+async def test_no_fan_setting(hass, radio, start) -> None:
+    """Dry mode has no fan setting. Version 0.3.0 sent a command without one."""
+    await start(zone_status(mode=DRY))
+    radio.take_log()
+
+    with pytest.raises(HomeAssistantError):
+        await climate(hass, "set_fan_mode", fan_mode="low")
+    assert radio.take_log() == []
 
 
 async def test_two_zones(hass, radio, start) -> None:
