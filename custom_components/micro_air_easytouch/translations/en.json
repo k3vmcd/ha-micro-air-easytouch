@@ -29,6 +29,14 @@
       "zone_fault": {
         "name": "Zone {zone} fault"
       }
+    },
+    "sensor": {
+      "outdoor_temperature": {
+        "name": "Outdoor temperature"
+      },
+      "current_temperature": {
+        "name": "Current Temperature"
+      }
     }
   },
   "exceptions": {
