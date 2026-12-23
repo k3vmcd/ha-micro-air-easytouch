@@ -1,0 +1,89 @@
+name: Report a problem
+description: Something doesn't work, or shows the wrong value.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The maintainer has one single-zone thermostat with an air conditioner, and isn't the manufacturer. The details below are often the only way to see what your setup does.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened, and what did you expect?
+      description: If a mode or value is wrong, say what the thermostat or the EasyTouch app shows at the same moment.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Integration version
+      placeholder: 0.4.0
+    validations:
+      required: true
+  - type: input
+    id: homeassistant
+    attributes:
+      label: Home Assistant version
+      placeholder: 2026.12.3
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Thermostat model
+      description: On the label, or in your order. For example, ASY-352-X03.
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Thermostat firmware
+      description: The EasyTouch app shows it. For example, 1.0.7.0.
+    validations:
+      required: true
+  - type: dropdown
+    id: zones
+    attributes:
+      label: Zones
+      options: ["1", "2", "3", "4 or more"]
+    validations:
+      required: true
+  - type: checkboxes
+    id: equipment
+    attributes:
+      label: Heating and cooling equipment
+      options:
+        - label: Air conditioner
+        - label: Heat pump
+        - label: Gas furnace
+        - label: Electric heat or heat strip
+        - label: Aqua-Hot or other hydronic heat
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics file
+      description: |
+        In Home Assistant, open **Settings > Devices & services > Micro-Air EasyTouch Thermostat**. Open the three-dot menu next to your thermostat, choose **Download diagnostics**, and drag the file here.
+
+        The email, password, serial number, and Bluetooth address are left out of the thermostat's data. Versions 0.3.0 and older don't have this download.
+    validations:
+      required: false
+  - type: dropdown
+    id: bluetooth
+    attributes:
+      label: Bluetooth connection
+      options:
+        - Built into the Home Assistant computer
+        - USB adapter
+        - ESPHome Bluetooth proxy
+        - Another proxy
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Debug log
+      description: |
+        On the integration's page, choose **Enable debug logging**, repeat the problem, and then disable it to download the log. Remove your email, serial number, and Bluetooth address before you paste the lines that mention `micro_air_easytouch`.
+      render: text
