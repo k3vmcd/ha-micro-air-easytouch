@@ -98,3 +98,28 @@ async def test_setpoint_while_system_power_is_off(
     assert state.attributes["temperature"] is not None
     await _call(hass, "set_temperature", zone, temperature=74)
     assert thermostat.changes == [{"zone": 0, "cool_sp": 74}]
+
+
+async def test_partial_status_does_not_look_like_a_single_zone(
+    hass, thermostat, setup_integration, entity_id, refresh
+):
+    """A zone missing from one status must not turn "off" into system power."""
+    entry = await setup_integration()
+    thermostat.status["Z_sts"]["0"] = [0]
+    await refresh(entry)
+    zone = entity_id("climate", "climate_zone_1")
+    await _call(hass, "set_hvac_mode", zone, hvac_mode="off")
+    assert thermostat.changes == [{"zone": 1, "mode": 0}]
+
+
+async def test_fan_while_system_power_is_off(
+    hass, thermostat, setup_integration, entity_id
+):
+    """The zone's fan setting can be read and changed without powering on."""
+    thermostat.status["PRM"][1] = SYSTEM_OFF
+    thermostat.status["Z_sts"]["0"] = zone_status(cool_fan=2)
+    await setup_integration()
+    zone = entity_id("climate", "climate_zone_0")
+    assert hass.states.get(zone).attributes["fan_mode"] == "high"
+    await _call(hass, "set_fan_mode", zone, fan_mode="low")
+    assert thermostat.changes == [{"zone": 0, "coolFan": 1}]

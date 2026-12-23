@@ -111,6 +111,8 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         self.current_state: dict = {}
         self._last_status_time: float = 0.0
         self._update_callbacks: list[Callable[[], None]] = []
+        # Every zone seen so far. A single status can miss one.
+        self.known_zones: set[int] = set()
         # Serializes all BLE transactions (poll + commands) for this device
         # across every zone's climate entity, since they all share this one
         # data instance but the physical thermostat only accepts one BLE
@@ -587,6 +589,7 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                         # Only accept payloads that contain usable zone data so
                         # a transient bad read never wipes the last known state.
                         if decrypted and any(decrypted.get("zones", {}).values()):
+                            self.known_zones.update(decrypted["available_zones"])
                             self.current_state = decrypted
                             self._last_status_time = time.monotonic()
                             self._notify_callbacks()
