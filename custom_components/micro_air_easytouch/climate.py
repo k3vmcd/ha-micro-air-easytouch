@@ -389,7 +389,11 @@ class MicroAirEasyTouchClimate(ClimateEntity):
         """Set new target temperature, and the mode if one is given."""
         hvac_mode = kwargs.get(ATTR_HVAC_MODE)
         if hvac_mode is not None and hvac_mode not in self.hvac_modes:
-            raise ServiceValidationError(f"{hvac_mode} mode is not available")
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="mode_not_available",
+                translation_placeholders={"mode": hvac_mode},
+            )
         if hvac_mode == HVACMode.OFF:
             # Off has no target temperature to change
             await self.async_set_hvac_mode(hvac_mode)

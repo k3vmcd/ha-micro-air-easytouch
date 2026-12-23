@@ -33,6 +33,9 @@
     },
     "command_failed": {
       "message": "The thermostat {address} did not accept the command. Close the EasyTouch app on every phone and try again."
+    },
+    "mode_not_available": {
+      "message": "{mode} mode is not available on this thermostat."
     }
   },
   "services": {
