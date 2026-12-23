@@ -1,0 +1,16 @@
+name: Suggest a feature
+description: Something the integration could do.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to do?
+      description: If the EasyTouch app can already do it, say where in the app.
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Thermostat model
+      placeholder: ASY-352-X03
