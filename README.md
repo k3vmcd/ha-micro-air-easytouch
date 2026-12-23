@@ -24,9 +24,10 @@ Core:
 Additional:
 - Fault sensor per zone, with the fault's name in its `fault` attribute (for example "No AC power" or "Freeze detected")
 - Reboot button for the thermostat
-- System power switch that turns every zone off or back on at once, on units with more than one zone
-- Schedule switch, under the device's configuration, so the thermostat's own schedule does not override your automations
-- Away mode switch, on thermostats whose firmware has home and away settings
+- Switches that are disabled until you enable them on the device page, so nobody turns them on by accident:
+  - System power, which turns every zone off or back on at once, on units with more than one zone
+  - Schedule, which shows whether the thermostat's own schedule is on, and turns it off if it changes settings behind your automations
+  - Away mode, on thermostats whose firmware has home and away settings
 - `set_location` service so the device can display local weather
 - Diagnostics download to attach to a problem report, with your login, serial number, and Bluetooth address left out
 

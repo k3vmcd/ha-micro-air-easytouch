@@ -9,6 +9,8 @@ from homeassistant.helpers.entity_component import async_update_entity
 
 from .conftest import DOMAIN
 
+pytestmark = pytest.mark.usefixtures("enable_all_entities")
+
 
 @pytest.mark.parametrize(
     ("key", "flag", "on", "off"),

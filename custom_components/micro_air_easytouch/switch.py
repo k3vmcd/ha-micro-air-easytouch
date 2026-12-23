@@ -100,9 +100,14 @@ async def async_setup_entry(
 
 
 class MicroAirEasyTouchSwitch(SwitchEntity):
-    """A system-wide on/off setting of the thermostat."""
+    """A system-wide on/off setting of the thermostat.
+
+    Disabled until someone enables it, because a switch turned on by accident
+    can make the thermostat act against automations.
+    """
 
     entity_description: MicroAirEasyTouchSwitchDescription
+    _attr_entity_registry_enabled_default = False
     _attr_has_entity_name = True
     _attr_should_poll = False
 
