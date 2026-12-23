@@ -19,7 +19,7 @@ Core:
 - Outdoor temperature sensor, on thermostats that have local weather or an outside sensor
 - HVAC modes: Heat, Cool, Auto, Dry
 - Setpoint limits read from the thermostat for each zone, separately for heating and cooling
-- Fan modes: Off, Low, High, Auto (where supported by the current HVAC mode)
+- Fan modes: Off, every speed the zone has, Cycled speeds, and Auto (where supported by the current HVAC mode)
 
 Additional:
 - Fault sensor per zone, with the fault's name in its `fault` attribute (for example "No AC power" or "Freeze detected")
@@ -29,7 +29,6 @@ Additional:
 
 Known limitations:
 - Turning a zone on also turns the system on if it was off, so the other zones resume the modes they were last set to
-- Not all fan modes are settable in Home Assistant, "Cycled High" and "Cycled Low" are not available in Home Assistant - this is due to limitations in the Home Assistant Climate entity
 - Whenever the manufacturer mobile app connects to the device via bluetooth, Home Assistant will be temporarily disconnected and does not receive data
 
 ## Tested setups
