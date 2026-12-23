@@ -308,8 +308,6 @@ OFF, FAN, COOL, HEAT, DRY, AUTO = 0, 1, 2, 4, 6, 11
             {"target_temp_high": 78, "target_temp_low": 66},
             {"power": 1, "autoCool_sp": 78, "autoHeat_sp": 66},
         ),
-        (OFF, "set_temperature", {"temperature": 70}, {"power": 1}),
-        (FAN, "set_temperature", {"temperature": 70}, {"power": 1}),
         (COOL, "set_hvac_mode", {"hvac_mode": "off"}, {"power": 0, "mode": 0}),
         (OFF, "set_hvac_mode", {"hvac_mode": "fan_only"}, {"power": 1, "mode": 1}),
         (OFF, "set_hvac_mode", {"hvac_mode": "cool"}, {"power": 1, "mode": 2}),
@@ -343,6 +341,19 @@ async def test_climate_commands(
     ]
 
 
+@pytest.mark.parametrize("mode", [OFF, FAN])
+async def test_no_setpoint(hass, radio, start, mode) -> None:
+    """Nothing is sent when the mode has no target temperature to change.
+
+    Version 0.3.0 sent only "power": 1, which switches every zone on.
+    """
+    await start(zone_status(mode=mode))
+    radio.take_log()
+
+    await climate(hass, "set_temperature", temperature=70)
+    assert radio.take_log() == []
+
+
 async def test_two_zones(hass, radio, start) -> None:
     """One status covers every zone, and a command names its zone."""
     await start(zone_status(), zone_status())
@@ -357,7 +368,8 @@ async def test_two_zones(hass, radio, start) -> None:
 
     await climate(hass, "set_hvac_mode", zone=1, hvac_mode="off")
     assert radio.take_log() == [
-        change(zone=1, power=0, mode=0),
+        # Not "power": 0 as in version 0.3.0, which stops the other zone too
+        change(zone=1, mode=0),
         "disconnect",
         *status_exchange(zone=1),
     ]
