@@ -83,3 +83,17 @@ async def test_unavailable_while_thermostat_does_not_answer(
     await async_update_entity(hass, zone)
     await hass.async_block_till_done()
     assert hass.states.get(entity).state == "61"
+
+
+@pytest.mark.parametrize("value", [None, "", "--"])
+async def test_unreadable_values_do_not_affect_the_thermostat(
+    hass, thermostat, setup_integration, entity_id, value
+):
+    """A bad outdoor value is skipped, and the rest of the status is still used."""
+    thermostat.status["PRM"][2] = value
+    for zone in thermostat.status["Z_sts"].values():
+        zone[13] = value
+    thermostat.status["Z_sts"]["1"][13] = 41
+    await setup_integration()
+    assert hass.states.get(entity_id("climate", "climate_zone_0")).state == "cool"
+    assert float(hass.states.get(entity_id("sensor", "outdoor_temperature")).state) == 41

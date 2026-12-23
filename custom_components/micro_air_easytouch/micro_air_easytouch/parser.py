@@ -343,7 +343,12 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         readings = param[2:3]
         readings += [zone["outside_temperature"] for zone in zone_data.values()]
         hr_status["outdoor_temperature"] = next(
-            (reading for reading in readings if -60 < reading < 160), None
+            (
+                reading
+                for reading in readings
+                if isinstance(reading, (int, float)) and -60 < reading < 160
+            ),
+            None,
         )
 
         hr_status["zones"] = zone_data
