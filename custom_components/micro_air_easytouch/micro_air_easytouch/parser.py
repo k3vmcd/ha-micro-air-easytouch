@@ -649,14 +649,11 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
             if not missing or self._zone_config_attempts >= MAX_CONFIG_ATTEMPTS:
                 return
             self._zone_config_attempts += 1
-            self._ble_device = ble_device
             try:
-                # All zones are read over one connection
                 for zone in missing:
+                    # The same steps on the connection as for "Get Status"
                     message = {"Type": "Get Config", "Zone": zone}
-                    if not await self._write_gatt_with_retry(
-                        hass, UUIDS["jsonCmd"], json.dumps(message).encode(), ble_device
-                    ):
+                    if not await self._send_command_locked(hass, ble_device, message):
                         return
                     payload = await self._read_gatt_with_retry(
                         hass, UUIDS["jsonReturn"], ble_device
@@ -667,13 +664,6 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                         _LOGGER.debug("Configuration of zone %s: %s", zone, config)
             except Exception as e:  # noqa: BLE001
                 _LOGGER.warning("Could not read the zone configuration: %s", e)
-            finally:
-                try:
-                    if self._client and self._client.is_connected:
-                        await self._client.disconnect()
-                except Exception as e:  # noqa: BLE001
-                    _LOGGER.debug("Error disconnecting: %s", e)
-                self._client = None
 
     async def send_command(self, hass, ble_device: BLEDevice, command: dict) -> bool:
         """Send command, serialized against every other BLE transaction."""
