@@ -49,7 +49,15 @@ async def test_mode_and_temperature(
 async def test_off(thermostat, set_temperature):
     """Off is sent the same way as by climate.set_hvac_mode."""
     await set_temperature(hvac_mode="off", temperature=74)
-    assert thermostat.changes == [{"zone": 0, "power": 0, "mode": 0}]
+    # There are two zones, so power is left alone and the other one keeps running
+    assert thermostat.changes == [{"zone": 0, "mode": 0}]
+
+
+async def test_system_power_off(thermostat, set_temperature):
+    """Choosing a mode switches the system on, as climate.set_hvac_mode does."""
+    thermostat.status["PRM"][1] = 3
+    await set_temperature(hvac_mode="cool", temperature=74)
+    assert thermostat.changes == [{"zone": 0, "power": 1, "mode": 2, "cool_sp": 74}]
 
 
 async def test_unavailable_mode(thermostat, set_temperature):
