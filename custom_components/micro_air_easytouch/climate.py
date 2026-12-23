@@ -33,6 +33,7 @@ from .micro_air_easytouch.const import (
 from .micro_air_easytouch.fan import (
     DEFAULT_FAN_CONFIG,
     DEFAULT_FAN_ONLY_CONFIG,
+    FAN_CYCLED,
     FAN_SETTINGS,
     fan_mode_name,
     fan_options,
@@ -138,6 +139,8 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
     """Representation of MicroAirEasyTouch Climate."""
 
     _attr_has_entity_name = True
+    # Finds the names and icons of the fan modes in translations and icons.json
+    _attr_translation_key = "zone"
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
@@ -145,15 +148,6 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
     )
     _attr_temperature_unit = UnitOfTemperature.FAHRENHEIT
     _attr_should_poll = True
-
-    # Map our modes to Home Assistant fan icons
-    _FAN_MODE_ICONS = {
-        "off": "mdi:fan-off",
-        "low": "mdi:fan-speed-1",
-        "medium": "mdi:fan-speed-2",
-        "high": "mdi:fan-speed-3",
-        "auto": "mdi:fan-auto",
-    }
 
     # Map HVAC modes to icons
     _HVAC_MODE_ICONS = {
@@ -215,18 +209,6 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
     def icon(self) -> str:
         """Return the entity icon."""
         return self._HVAC_MODE_ICONS.get(self.hvac_mode, "mdi:thermostat")
-
-    @property
-    def entity_picture(self) -> str | None:
-        """Return the entity picture."""
-        if self.fan_mode:
-            return f"mdi:{self._FAN_MODE_ICONS.get(self.fan_mode, 'fan')}"
-        return None
-
-    @property
-    def current_fan_icon(self) -> str:
-        """Return the icon to use for the current fan mode."""
-        return self._FAN_MODE_ICONS.get(self.fan_mode, "mdi:fan")
 
     @callback
     def _handle_data_update(self) -> None:
@@ -487,11 +469,12 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
         if mode_num not in FAN_SETTINGS:
             return {}
         fans = self._data.zone_configs.get(self._zone, {}).get("fans")
-        if fans and mode_num < len(fans):
+        if fans and mode_num < len(fans) and fans[mode_num] is not None:
             return fan_options(fans[mode_num])
-        return fan_options(
-            DEFAULT_FAN_ONLY_CONFIG if mode_num == 1 else DEFAULT_FAN_CONFIG
-        )
+        config = DEFAULT_FAN_ONLY_CONFIG if mode_num == 1 else DEFAULT_FAN_CONFIG
+        # A speed that cycles now shows that the zone has cycled speeds
+        config |= (self._state.get(FAN_SETTINGS[mode_num][0]) or 0) & FAN_CYCLED
+        return fan_options(config)
 
     @property
     def fan_mode(self) -> str | None:

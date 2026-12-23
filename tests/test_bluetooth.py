@@ -372,6 +372,7 @@ OFF, FAN, COOL, HEAT, DRY, AUTO = 0, 1, 2, 4, 6, 11
         (COOL, "set_fan_mode", {"fan_mode": "high"}, {"coolFan": 2}),
         (COOL, "set_fan_mode", {"fan_mode": "auto"}, {"coolFan": 128}),
         (HEAT, "set_fan_mode", {"fan_mode": "low"}, {"gasFan": 1}),
+        (5, "set_fan_mode", {"fan_mode": "low"}, {"eleFan": 1}),
         (AUTO, "set_fan_mode", {"fan_mode": "auto"}, {"autoFan": 128}),
     ],
 )

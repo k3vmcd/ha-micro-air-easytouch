@@ -30,6 +30,20 @@
         "name": "Zone {zone} fault"
       }
     },
+    "climate": {
+      "zone": {
+        "state_attributes": {
+          "fan_mode": {
+            "state": {
+              "cycled_on": "Cycled on",
+              "cycled_low": "Cycled low",
+              "cycled_medium": "Cycled medium",
+              "cycled_high": "Cycled high"
+            }
+          }
+        }
+      }
+    },
     "sensor": {
       "outdoor_temperature": {
         "name": "Outdoor temperature"

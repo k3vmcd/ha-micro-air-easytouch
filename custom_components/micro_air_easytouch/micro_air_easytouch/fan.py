@@ -23,6 +23,8 @@ DEFAULT_FAN_ONLY_CONFIG = CONFIG_OFF | 2
 DEFAULT_FAN_CONFIG = CONFIG_AUTO | CONFIG_OFF | 2
 
 # Thermostat mode: (key in the parsed zone status, key in a Change command)
+# Modes 3 (heat) and 13 (gas) are left out: the manufacturer's app never sets a fan
+# in them, so no command is known.
 FAN_SETTINGS = {
     1: ("fan_mode_num", "fanOnly"),
     2: ("cool_fan_mode_num", "coolFan"),
@@ -46,8 +48,8 @@ def fan_mode_name(value: int, speeds: int) -> str:
     if not speed:
         return "off"
     names = SPEED_NAMES.get(speeds, ())
-    name = names[speed - 1] if speed <= len(names) else f"speed {speed}"
-    return f"cycled {name}" if value & FAN_CYCLED else name
+    name = names[speed - 1] if speed <= len(names) else f"speed_{speed}"
+    return f"cycled_{name}" if value & FAN_CYCLED else name
 
 
 def fan_options(config: int) -> dict[str, int]:
