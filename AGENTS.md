@@ -15,7 +15,7 @@ The connection code in `parser.py` was worked out on a real thermostat, and smal
 - Follow [Home Assistant's Bluetooth documentation](https://contributors.home-assistant.io/core/integrations/bluetooth/). Read it before you change anything here, because it changes.
 - Get the device from `async_ble_device_from_address`, just before each exchange. Connect only through `establish_connection` with `BleakClientWithServiceCache`. Never create a `BleakClient` or `BleakScanner`, and never connect by address.
 - Home Assistant replaces bleak's client with its own (`habluetooth/wrappers.py`), so bleak's documentation and examples don't always apply. Errors are caught and logged, so a call that doesn't exist looks like a thermostat that doesn't answer.
-- `tests/test_bluetooth.py` runs Home Assistant's own Bluetooth code and compares the whole exchange with version 0.3.0. If it fails, fix the change and not the test. Give a new command its own case there.
+- `tests/test_bluetooth.py` runs Home Assistant's own Bluetooth code and compares the whole exchange with version 0.3.0. If it fails, fix the change and not the test. Give a new command its own case there. It also lists every library and Bluetooth name that the code may import. Add one only after finding it in Home Assistant's documentation.
 
 ## The protocol
 

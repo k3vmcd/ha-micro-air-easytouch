@@ -32,13 +32,15 @@ import habluetooth
 import pytest
 from bleak.exc import BleakError
 from habluetooth.wrappers import HaBleakClientWrapper
+from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth import (
     HaBluetoothConnector,
     async_register_scanner,
 )
-from homeassistant.config_entries import HANDLERS
+from homeassistant.config_entries import HANDLERS, SOURCE_BLUETOOTH
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import discovery_flow
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 from .conftest import DOMAIN, MAC, PACKAGE, MockConfigEntry, zone_status
@@ -189,6 +191,8 @@ class RadioClient:
 async def radio(hass, enable_bluetooth, monkeypatch, caplog):
     """Put a thermostat in range of a Bluetooth proxy."""
     hass.config.units = US_CUSTOMARY_SYSTEM
+    # The tests start the setup screens themselves
+    monkeypatch.setattr(discovery_flow, "async_create_flow", lambda *_, **__: None)
     radio = Radio()
 
     # Home Assistant replaces bleak's classes when Bluetooth starts, and imports
@@ -270,6 +274,23 @@ async def test_status(hass, radio, start) -> None:
     assert state.state == "cool"
     assert state.attributes["temperature"] == 72
     assert state.attributes["current_temperature"] == 75
+
+
+async def test_adding_a_thermostat(hass, radio) -> None:
+    """Adding a discovered thermostat uses the same exchange, and no other."""
+    radio.zones = {"0": zone_status()}
+    flow = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_BLUETOOTH},
+        data=bluetooth.async_last_service_info(hass, MAC),
+    )
+    assert radio.take_log() == []
+
+    await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {CONF_USERNAME: "user@example.com", CONF_PASSWORD: PASSWORD}
+    )
+    await hass.async_block_till_done()
+    assert radio.take_log() == status_exchange()
 
 
 OFF, FAN, COOL, HEAT, DRY, AUTO = 0, 1, 2, 4, 6, 11
@@ -441,7 +462,26 @@ def test_uses_home_assistants_bluetooth() -> None:
             "establish_connection",
             "retry_bluetooth_connection_error",
         },
+        "bluetooth_data_tools": {"short_address"},
+        "bluetooth_sensor_state_data": {"BluetoothData"},
+        "home_assistant_bluetooth": {"BluetoothServiceInfo"},
+        "homeassistant.components.bluetooth": set(bluetooth.__all__),
+        "homeassistant.components.bluetooth.passive_update_processor": {
+            "PassiveBluetoothEntityKey"
+        },
+        "sensor_state_data": {"SensorDeviceClass", "SensorUpdate", "Units"},
+        "sensor_state_data.enum": {"StrEnum"},
     }
+
+    def is_allowed(module: str, name: str | None = None) -> bool:
+        """Return whether the integration may import this."""
+        package = module.partition(".")[0]
+        if module in allowed:
+            return name in allowed[module]
+        if module.startswith("homeassistant.components.bluetooth"):
+            return False
+        return package in sys.stdlib_module_names | {"homeassistant", "voluptuous"}
+
     # In 0.3.0, in a branch for a connection without services. It has no effect
     # there except to end that attempt. Remove it when that code next changes.
     known_missing = {"discover_services"}
@@ -455,15 +495,13 @@ def test_uses_home_assistants_bluetooth() -> None:
                 problems += [
                     f"{where} imports {name.name}"
                     for name in node.names
-                    if name.name.startswith(("bleak", "habluetooth"))
+                    if not is_allowed(name.name)
                 ]
-            elif isinstance(node, ast.ImportFrom) and (node.module or "").startswith(
-                ("bleak", "habluetooth")
-            ):
+            elif isinstance(node, ast.ImportFrom) and not node.level:
                 problems += [
                     f"{where} imports {name.name} from {node.module}"
                     for name in node.names
-                    if name.name not in allowed.get(node.module, set())
+                    if not is_allowed(node.module, name.name)
                 ]
             elif isinstance(node, ast.Call):
                 called = ast.unparse(node.func)
