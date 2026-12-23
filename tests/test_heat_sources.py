@@ -315,3 +315,16 @@ async def test_choice_before_the_next_status_does_not_turn_heat_on(
     await choice
     assert [change["mode"] for change in thermostat.changes] == [2]
     assert hass.states.get(entity).attributes["preset_mode"] == "Heat Pump"
+
+
+async def test_source_chosen_while_system_power_is_off(hass, thermostat, zone):
+    """The zone still reports its old mode, which must not undo the choice."""
+    thermostat.status["PRM"][1] = 3
+    entity = await zone(0, 2, 4, 5, now=4)
+    assert hass.states.get(entity).state == "off"
+    await _call(hass, "set_preset_mode", entity, preset_mode="Heat Pump")
+    await async_update_entity(hass, entity)
+    assert hass.states.get(entity).attributes["preset_mode"] == "Heat Pump"
+
+    await _call(hass, "set_hvac_mode", entity, hvac_mode="heat")
+    assert thermostat.changes == [{"zone": 0, "power": 1, "mode": 5}]

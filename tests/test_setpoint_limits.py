@@ -28,6 +28,19 @@ async def test_limits_by_mode(
     assert _limits(state) == expected
 
 
+async def test_limits_while_system_power_is_off(
+    hass, thermostat, setup_integration, entity_id
+):
+    """The setpoint shown and changed is still the one of the zone's own mode."""
+    thermostat.configs = {0: CONFIG, 1: CONFIG}
+    thermostat.status["Z_sts"]["0"] = zone_status(mode=2)
+    thermostat.status["PRM"][1] = 3
+    await setup_integration()
+    state = hass.states.get(entity_id("climate", "climate_zone_0"))
+    assert state.state == "off"
+    assert _limits(state) == (60, 90)
+
+
 async def test_read_once_per_zone(hass, thermostat, setup_integration, entity_id):
     """The configuration is not read again on later polls."""
     thermostat.configs = {0: CONFIG, 1: CONFIG | {"SPL": [65, 80, 50, 75]}}
