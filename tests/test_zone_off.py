@@ -123,3 +123,15 @@ async def test_fan_while_system_power_is_off(
     assert hass.states.get(zone).attributes["fan_mode"] == "high"
     await _call(hass, "set_fan_mode", zone, fan_mode="low")
     assert thermostat.changes == [{"zone": 0, "coolFan": 1}]
+
+
+async def test_power_off_reaches_a_zone_without_status(
+    hass, thermostat, setup_integration, entity_id, refresh
+):
+    """System power applies to every zone, even one missing from the status."""
+    entry = await setup_integration()
+    zones = [entity_id("climate", f"climate_zone_{zone}") for zone in (0, 1)]
+    thermostat.status["PRM"][1] = SYSTEM_OFF
+    thermostat.status["Z_sts"]["0"] = [70]
+    await refresh(entry)
+    assert [hass.states.get(zone).state for zone in zones] == ["off", "off"]
