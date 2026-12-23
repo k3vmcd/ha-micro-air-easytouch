@@ -18,6 +18,7 @@ Core:
 - Outdoor temperature sensor, on thermostats that have local weather or an outside sensor
 - HVAC modes: Heat, Cool, Auto, Dry
 - `climate.turn_off` and `climate.turn_on` actions, which return a zone to its last mode
+- Setpoint limits read from the thermostat for each zone, separately for heating and cooling
 - Fan modes: Off, Low, High, Auto (where supported by the current HVAC mode)
 
 Additional:

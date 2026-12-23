@@ -28,6 +28,8 @@ _LOGGER = logging.getLogger(__name__)
 
 from functools import wraps
 
+MAX_CONFIG_ATTEMPTS = 3
+
 
 def retry_authentication(retries=3, delay=1):
     """Custom retry decorator for authentication attempts."""
@@ -82,6 +84,38 @@ def retry_authentication(retries=3, delay=1):
     return decorator
 
 
+def parse_zone_config(payload: bytes | None, zone: int) -> dict | None:
+    """Parse a "Get Config" response, or return None if it is not one.
+
+    A zone that is not installed answers without any details, which gives a
+    configuration without limits or modes.
+    """
+    try:
+        response = json.loads(payload or b"")
+        if response.get("RT") != "Config":
+            return None
+        config = response["CFG"]
+        if isinstance(config, str):
+            config = json.loads(config)
+        if config["Zone"] != zone:
+            return None
+        # The reply itself is only for diagnostics
+        parsed = {"reply": config}
+        limits = config.get("SPL", [])
+        if len(limits) == 4 and limits[0] < limits[1] and limits[2] < limits[3]:
+            parsed["cool_limits"] = tuple(limits[:2])
+            parsed["heat_limits"] = tuple(limits[2:])
+        if available := config.get("MAV"):
+            # Bit n is set when the zone supports mode n
+            parsed["modes"] = {mode for mode in range(16) if available & 1 << mode}
+            # What the fan can do in each mode, indexed by mode
+            parsed["fans"] = config.get("FA", [])
+        return parsed
+    except (AttributeError, KeyError, TypeError, ValueError) as e:
+        _LOGGER.debug("Unusable configuration response for zone %s: %s", zone, e)
+        return None
+
+
 class MicroAirEasyTouchSensor(StrEnum):
     """Enumeration of all available sensors for the MicroAir EasyTouch device."""
 
@@ -112,6 +146,9 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         self.available = False
         self.current_state: dict = {}
         self._last_status_time: float = 0.0
+        # What each zone's equipment supports, see fetch_zone_configs()
+        self.zone_configs: dict[int, dict] = {}
+        self._zone_config_attempts = 0
         self._update_callbacks: list[Callable[[], None]] = []
         # Every zone seen so far. A single status can miss one.
         self.known_zones: set[int] = set()
@@ -637,6 +674,34 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                 _LOGGER.error("Failed to get zone status for zone %s: %s", zone, str(e))
                 self.mark_unavailable()
                 return None
+
+    async def fetch_zone_configs(self, hass, ble_device: BLEDevice) -> None:
+        """Read what each detected zone supports, for zones not read yet.
+
+        The configuration does not change while the thermostat runs, so it is
+        read once. Firmware that does not answer is only asked a few times.
+        """
+        zones = self.current_state.get("available_zones", [])
+        async with self.lock:
+            missing = [zone for zone in zones if zone not in self.zone_configs]
+            if not missing or self._zone_config_attempts >= MAX_CONFIG_ATTEMPTS:
+                return
+            self._zone_config_attempts += 1
+            try:
+                for zone in missing:
+                    # The same steps on the connection as for "Get Status"
+                    message = {"Type": "Get Config", "Zone": zone}
+                    if not await self._send_command_locked(hass, ble_device, message):
+                        return
+                    payload = await self._read_gatt_with_retry(
+                        hass, UUIDS["jsonReturn"], ble_device
+                    )
+                    config = parse_zone_config(payload, zone)
+                    if config is not None:
+                        self.zone_configs[zone] = config
+                        _LOGGER.debug("Configuration of zone %s: %s", zone, config)
+            except Exception as e:  # noqa: BLE001
+                _LOGGER.warning("Could not read the zone configuration: %s", e)
 
     async def send_command(self, hass, ble_device: BLEDevice, command: dict) -> bool:
         """Send command, serialized against every other BLE transaction."""
