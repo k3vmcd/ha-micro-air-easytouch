@@ -35,21 +35,21 @@ class MicroAirEasyTouchSwitchDescription(SwitchEntityDescription):
 SWITCHES = (
     MicroAirEasyTouchSwitchDescription(
         key="system_power",
-        name="System Power",
+        translation_key="system_power",
         icon="mdi:power",
         flag=SYSTEM_FLAG_POWER,
         changes=lambda on: {"power": int(on)},
     ),
     MicroAirEasyTouchSwitchDescription(
         key="schedule",
-        name="Schedule",
+        translation_key="schedule",
         icon="mdi:calendar-clock",
         flag=SYSTEM_FLAG_SCHEDULE,
         changes=lambda on: {"clockFlags": 2 if on else 0, "Schedule": int(on)},
     ),
     MicroAirEasyTouchSwitchDescription(
         key="away_mode",
-        name="Away Mode",
+        translation_key="away_mode",
         icon="mdi:home-export-outline",
         flag=SYSTEM_FLAG_AWAY,
         # The thermostat's "hA" value is 1 for home and 0 for away.
@@ -154,12 +154,20 @@ class MicroAirEasyTouchSwitch(SwitchEntity):
     async def _async_set(self, on: bool) -> None:
         """Send the setting, and show it until the next poll confirms it."""
         ble_device = async_ble_device_from_address(self.hass, self._mac_address)
+        if not ble_device:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="not_in_range",
+                translation_placeholders={"address": self._mac_address},
+            )
         changes = {"zone": 0, **self.entity_description.changes(on)}
-        if not ble_device or not await self._data.send_command(
+        if not await self._data.send_command(
             self.hass, ble_device, {"Type": "Change", "Changes": changes}
         ):
             raise HomeAssistantError(
-                f"Could not reach the thermostat to change {self.entity_description.name}"
+                translation_domain=DOMAIN,
+                translation_key="command_failed",
+                translation_placeholders={"address": self._mac_address},
             )
         if self.entity_description.flag == SYSTEM_FLAG_POWER:
             # A setpoint sent before the next poll must not undo this

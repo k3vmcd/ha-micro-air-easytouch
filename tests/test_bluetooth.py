@@ -181,6 +181,7 @@ class RadioClient:
                     "RT": "Status",
                     "SN": "350000000000",
                     "PRM": [0, 11, 255, 75],
+                    "hA": 1,
                     "Z_sts": self.radio.zones,
                 }
             ).encode()
@@ -397,6 +398,33 @@ async def test_set_location(hass, radio, start, latitude, longitude) -> None:
         command(Type="Get Status", Zone=0, LAT="40.00000", LON="-74.00000", TM=0),
         "disconnect",
     ]
+
+
+@pytest.mark.parametrize(
+    ("switch", "on", "off"),
+    [
+        ("system_power", {"power": 1}, {"power": 0}),
+        (
+            "schedule",
+            {"clockFlags": 2, "Schedule": 1},
+            {"clockFlags": 0, "Schedule": 0},
+        ),
+        ("away_mode", {"hA": 0}, {"hA": 1}),
+    ],
+)
+async def test_switches(hass, radio, start, switch, on, off) -> None:
+    """A switch writes one command, on the open connection or a new one."""
+    await start(zone_status())
+    radio.take_log()
+
+    (entity_id,) = (
+        entity for entity in hass.states.async_entity_ids("switch") if switch in entity
+    )
+    for action, changes, login in (("turn_off", off, []), ("turn_on", on, LOGIN)):
+        await hass.services.async_call(
+            "switch", action, {"entity_id": entity_id}, blocking=True
+        )
+        assert radio.take_log() == [*login, change(zone=0, **changes), "disconnect"]
 
 
 async def test_reboot(hass, radio, start) -> None:

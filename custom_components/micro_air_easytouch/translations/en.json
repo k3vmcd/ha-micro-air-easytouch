@@ -24,6 +24,19 @@
       "already_configured": "This thermostat is already set up."
     }
   },
+  "entity": {
+    "switch": {
+      "system_power": {
+        "name": "System power"
+      },
+      "schedule": {
+        "name": "Schedule"
+      },
+      "away_mode": {
+        "name": "Away mode"
+      }
+    }
+  },
   "exceptions": {
     "unknown_address": {
       "message": "No EasyTouch thermostat with the address {address} is set up and running."

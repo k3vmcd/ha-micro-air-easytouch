@@ -32,6 +32,8 @@ async def test_switch(
     entry = await setup_integration()
     switch = entity_id("switch", key)
     assert hass.states.get(switch).state == "off"
+    name = key.replace("_", " ").capitalize()
+    assert hass.states.get(switch).name.endswith(name)
 
     thermostat.status["PRM"][1] = flag
     await refresh(entry)
