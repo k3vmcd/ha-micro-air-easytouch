@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 from typing import Any
 
@@ -18,6 +19,8 @@ from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.device_registry import DeviceRegistry
+from homeassistant.helpers.device_registry import async_get as async_get_devices
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -57,6 +60,29 @@ def _use_legacy_identity(hass: HomeAssistant, mac_address: str, zone: int) -> bo
     return True
 
 
+def _thermostat_link(
+    hass: HomeAssistant, config_entry: ConfigEntry, mac_address: str
+) -> dict[str, Any]:
+    """Return what links a zone's device to the thermostat's device.
+
+    Home Assistant 2026.8 replaced via_device with via_device_id, which older
+    versions do not accept. It needs a registered device, so register the
+    thermostat here, with the same details as its button and sensors.
+    """
+    identifier = (DOMAIN, f"MicroAirEasyTouch_{mac_address}")
+    parameters = inspect.signature(DeviceRegistry.async_get_or_create).parameters
+    if "via_device_id" not in parameters:
+        return {"via_device": identifier}
+    thermostat = async_get_devices(hass).async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        identifiers={identifier},
+        name=f"EasyTouch {mac_address}",
+        manufacturer="Micro-Air",
+        model="Thermostat",
+    )
+    return {"via_device_id": thermostat.id}
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     config_entry: ConfigEntry,
@@ -65,6 +91,7 @@ async def async_setup_entry(
     """Set up MicroAirEasyTouch climate platform."""
     data = hass.data[DOMAIN][config_entry.entry_id]["data"]
     mac_address = config_entry.unique_id
+    thermostat_link = _thermostat_link(hass, config_entry, mac_address)
 
     # Get BLE device to probe for available zones
     ble_device = async_ble_device_from_address(hass, mac_address)
@@ -77,6 +104,7 @@ async def async_setup_entry(
                     data,
                     mac_address,
                     0,
+                    thermostat_link,
                     use_legacy_identity=_use_legacy_identity(hass, mac_address, 0),
                 )
             ]
@@ -99,6 +127,7 @@ async def async_setup_entry(
                         data,
                         mac_address,
                         zone,
+                        thermostat_link,
                         use_legacy_identity=_use_legacy_identity(
                             hass, mac_address, zone
                         ),
@@ -107,7 +136,7 @@ async def async_setup_entry(
             )
         else:
             async_add_entities(
-                MicroAirEasyTouchClimate(data, mac_address, zone)
+                MicroAirEasyTouchClimate(data, mac_address, zone, thermostat_link)
                 for zone in available_zones
             )
     except Exception as e:
@@ -119,6 +148,7 @@ async def async_setup_entry(
                     data,
                     mac_address,
                     0,
+                    thermostat_link,
                     use_legacy_identity=_use_legacy_identity(hass, mac_address, 0),
                 )
             ]
@@ -137,6 +167,10 @@ class MicroAirEasyTouchClimate(ClimateEntity):
     _attr_temperature_unit = UnitOfTemperature.FAHRENHEIT
     _attr_hvac_modes = list(HA_MODE_TO_EASY_MODE.keys())
     _attr_should_poll = True
+    # Home Assistant 2026.11 renamed the temperature members to native_*, and
+    # versions before it only read the old names, so the class provides both.
+    # Remove the old ones when hacs.json requires 2026.11 or newer.
+    _attr_native_temperature_unit = UnitOfTemperature.FAHRENHEIT
 
     # Map our modes to Home Assistant fan icons
     _FAN_MODE_ICONS = {
@@ -183,6 +217,7 @@ class MicroAirEasyTouchClimate(ClimateEntity):
         data: MicroAirEasyTouchBluetoothDeviceData,
         mac_address: str,
         zone: int,
+        thermostat_link: dict[str, Any],
         use_legacy_identity: bool = False,
     ) -> None:
         """Initialize the climate."""
@@ -210,7 +245,7 @@ class MicroAirEasyTouchClimate(ClimateEntity):
                 name=f"EasyTouch Zone {zone}",
                 manufacturer="Micro-Air",
                 model="EasyTouch Thermostat Zone",
-                via_device=(DOMAIN, f"MicroAirEasyTouch_{mac_address}"),
+                **thermostat_link,
             )
         self._state = {}
         # Availability is tracked separately from _state so a transient poll
@@ -307,9 +342,11 @@ class MicroAirEasyTouchClimate(ClimateEntity):
             self.async_write_ha_state()
 
     @property
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         return self._state.get("facePlateTemperature")
+
+    current_temperature = native_current_temperature
 
     @property
     def _zone_mode(self) -> HVACMode:
@@ -317,7 +354,7 @@ class MicroAirEasyTouchClimate(ClimateEntity):
         return EASY_MODE_TO_HA_MODE.get(self._state.get("mode_num", 0), HVACMode.OFF)
 
     @property
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         """Return the target temperature."""
         if self._zone_mode == HVACMode.COOL:
             return self._state.get("cool_sp")
@@ -327,19 +364,25 @@ class MicroAirEasyTouchClimate(ClimateEntity):
             return self._state.get("dry_sp")
         return None
 
+    target_temperature = native_target_temperature
+
     @property
-    def target_temperature_high(self) -> float | None:
+    def native_target_temperature_high(self) -> float | None:
         """Return the high target temperature."""
         if self._zone_mode == HVACMode.AUTO:
             return self._state.get("autoCool_sp")
         return None
 
+    target_temperature_high = native_target_temperature_high
+
     @property
-    def target_temperature_low(self) -> float | None:
+    def native_target_temperature_low(self) -> float | None:
         """Return the low target temperature."""
         if self._zone_mode == HVACMode.AUTO:
             return self._state.get("autoHeat_sp")
         return None
+
+    target_temperature_low = native_target_temperature_low
 
     @property
     def _limits(self) -> tuple[float, float]:
