@@ -434,7 +434,8 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
         if self._last_hvac_mode is None:
             # Home Assistant would pick heat first, which nobody asked for
             raise ServiceValidationError(
-                "The zone's last mode is not known yet. Choose a mode instead"
+                translation_domain=DOMAIN,
+                translation_key="last_mode_unknown",
             )
         await self.async_set_hvac_mode(self._last_hvac_mode)
 

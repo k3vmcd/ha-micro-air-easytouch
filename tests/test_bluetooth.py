@@ -343,6 +343,26 @@ async def test_climate_commands(
     ]
 
 
+async def test_turn_off_and_on(hass, radio, start) -> None:
+    """Both send the same commands as choosing the mode."""
+    await start(zone_status(mode=COOL))
+    radio.take_log()
+
+    await climate(hass, "turn_off")
+    assert radio.take_log() == [
+        change(zone=0, power=0, mode=0),
+        "disconnect",
+        *status_exchange(),
+    ]
+
+    await climate(hass, "turn_on")
+    assert radio.take_log() == [
+        change(zone=0, power=1, mode=2),
+        "disconnect",
+        *status_exchange(),
+    ]
+
+
 async def test_two_zones(hass, radio, start) -> None:
     """One status covers every zone, and a command names its zone."""
     await start(zone_status(), zone_status())

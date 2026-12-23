@@ -33,6 +33,9 @@
     },
     "command_failed": {
       "message": "The thermostat {address} did not accept the command. Close the EasyTouch app on every phone and try again."
+    },
+    "last_mode_unknown": {
+      "message": "The zone's last mode is not known yet. Choose a mode instead."
     }
   },
   "services": {
