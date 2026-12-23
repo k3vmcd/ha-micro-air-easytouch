@@ -27,6 +27,7 @@ from typing import Any
 from unittest.mock import patch
 from uuid import UUID
 
+import bleak_retry_connector
 import custom_components
 import habluetooth
 import pytest
@@ -98,6 +99,7 @@ class Radio:
         self.log: list[Any] = []
         self.mistakes: list[str] = []
         self.failures: list[str] = []
+        self.connect_error = "connect failed"
         self.connection: RadioClient | None = None
 
     def take_log(self) -> list[Any]:
@@ -143,7 +145,7 @@ class RadioClient:
     async def connect(self, *_args: Any, **_kwargs: Any) -> bool:
         """Connect, and find the characteristics."""
         if self.radio.fails("connect"):
-            raise BleakError("connect failed")
+            raise BleakError(self.radio.connect_error)
         self.radio.log.append("connect again" if self.radio.connection else "connect")
         self.radio.connection = self
         self.is_connected = True
@@ -518,6 +520,59 @@ async def test_gives_up(hass, radio, start) -> None:
     ]
 
 
+# What bleak-retry-connector makes of an error decides how often it tries again
+CONNECT_ATTEMPTS = [
+    ("connect failed", 7),
+    ("ESP_GATT_CONN_FAIL_ESTABLISH", 9),  # A weak signal, through a proxy
+]
+
+
+@pytest.mark.parametrize(("error", "attempts"), CONNECT_ATTEMPTS)
+async def test_connects_on_last_attempt(
+    hass, radio, start, monkeypatch, error, attempts
+) -> None:
+    """At the edge of range, a command arrives when only the last attempt works."""
+    monkeypatch.setattr(bleak_retry_connector, "calculate_backoff_time", lambda _: 0)
+    await start(zone_status())
+    await radio.connection.disconnect()
+    radio.take_log()
+
+    radio.connect_error = error
+    radio.failures = ["connect"] * (attempts - 1)
+    await climate(hass, "set_hvac_mode", hvac_mode="off")
+    assert radio.take_log() == [
+        *["connect failed"] * (attempts - 1),
+        *LOGIN,
+        change(zone=0, power=0, mode=0),
+        "disconnect",
+        *status_exchange(),
+    ]
+
+
+@pytest.mark.parametrize(("error", "attempts"), CONNECT_ATTEMPTS)
+async def test_stops_connecting(
+    hass, radio, start, monkeypatch, error, attempts
+) -> None:
+    """A thermostat that can't be reached doesn't hold up everything else.
+
+    Version 0.3.0 repeated all the attempts of bleak-retry-connector seven times,
+    which made 28 attempts, or 63 for some errors. Nothing else can use the
+    thermostat meanwhile.
+    """
+    monkeypatch.setattr(bleak_retry_connector, "calculate_backoff_time", lambda _: 0)
+    await start(zone_status())
+    await radio.connection.disconnect()
+    radio.take_log()
+
+    radio.connect_error = error
+    radio.failures = ["connect"] * 100
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    data = hass.data[DOMAIN][entry.entry_id]["data"]
+    device = bluetooth.async_ble_device_from_address(hass, MAC)
+    assert not await data.send_command(hass, device, {"Type": "Change"})
+    assert radio.take_log() == ["connect failed"] * attempts
+
+
 def test_uses_home_assistants_bluetooth() -> None:
     """The code connects the way Home Assistant documents, with calls that exist.
 
@@ -531,8 +586,8 @@ def test_uses_home_assistants_bluetooth() -> None:
         "bleak.exc": {"BleakDBusError", "BleakError"},
         "bleak_retry_connector": {
             "BleakClientWithServiceCache",
+            # Retries on its own, so the library's retry decorator isn't allowed
             "establish_connection",
-            "retry_bluetooth_connection_error",
         },
         "bluetooth_data_tools": {"short_address"},
         "bluetooth_sensor_state_data": {"BluetoothData"},
@@ -553,10 +608,6 @@ def test_uses_home_assistants_bluetooth() -> None:
         if module.startswith("homeassistant.components.bluetooth"):
             return False
         return package in sys.stdlib_module_names | {"homeassistant", "voluptuous"}
-
-    # In 0.3.0, in a branch for a connection without services. It has no effect
-    # there except to end that attempt. Remove it when that code next changes.
-    known_missing = {"discover_services"}
 
     problems = []
     client_calls = set()
@@ -586,6 +637,7 @@ def test_uses_home_assistants_bluetooth() -> None:
 
     assert problems == []
     assert "write_gatt_char" in client_calls
-    missing = {name for name in client_calls if not hasattr(HaBleakClientWrapper, name)}
-    assert missing <= known_missing
+    assert {
+        name for name in client_calls if not hasattr(HaBleakClientWrapper, name)
+    } == set()
     assert "connect" not in client_calls, "use establish_connection"
