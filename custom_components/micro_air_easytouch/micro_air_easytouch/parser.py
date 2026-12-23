@@ -142,6 +142,8 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         self._max_delay = 6.0
         self._notification_task = None
         self._ble_device = None
+        # Whether the last attempt to read the status succeeded
+        self.available = False
         self.current_state: dict = {}
         self._last_status_time: float = 0.0
         # What each zone's equipment supports, see fetch_zone_configs()
@@ -159,6 +161,7 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
     def register_callback(self, callback: Callable[[], None]) -> None:
         """Register a callback invoked after every successful state fetch.
 
+        It is also invoked when the thermostat stops answering, see `available`.
         Callbacks are called synchronously from within the HA event loop each
         time the climate platform successfully decrypts a new device state.
         Use async_write_ha_state() inside the callback to push updates to HA.
@@ -174,6 +177,14 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                 "Attempted to unregister a callback that was not registered: %r",
                 callback,
             )
+
+    def mark_unavailable(self) -> None:
+        """Record that the status could not be read, and tell every entity."""
+        # The next poll has to read the status again
+        self._last_status_time = float("-inf")
+        if self.available:
+            self.available = False
+            self._notify_callbacks()
 
     def _notify_callbacks(self) -> None:
         """Notify all registered callbacks that state has been updated."""
@@ -318,6 +329,7 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                 zone_status["electric_fan_mode_num"] = info[8]  # Electric heat modes
                 zone_status["auto_fan_mode_num"] = info[9]  # Fan setting in auto mode
                 zone_status["mode_num"] = info[10]
+                zone_status["fault_num"] = info[14]
                 zone_status["heat_fan_mode_num"] = info[11]  # Fan setting in heat mode
                 zone_status["facePlateTemperature"] = info[12]
                 zone_status["current_mode_num"] = info[15]
@@ -637,14 +649,17 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                             )
                             self.current_state = decrypted
                             self._last_status_time = time.monotonic()
+                            self.available = True
                             self._notify_callbacks()
                             return decrypted
                         _LOGGER.warning(
                             "Device returned no usable zone data for zone %s", zone
                         )
+                self.mark_unavailable()
                 return None
             except Exception as e:
                 _LOGGER.error("Failed to get zone status for zone %s: %s", zone, str(e))
+                self.mark_unavailable()
                 return None
 
     async def fetch_zone_configs(self, hass, ble_device: BLEDevice) -> None:

@@ -20,6 +20,7 @@ Core:
 - Fan modes: Off, every speed the zone has, Cycled speeds, and Auto (where supported by the current HVAC mode)
 
 Additional:
+- Fault sensor per zone, with the fault's name in its `fault` attribute (for example "No AC power" or "Freeze detected")
 - Reboot button for the thermostat
 - `set_location` service so the device can display local weather
 - Diagnostics download to attach to a problem report, with your login, serial number, and Bluetooth address left out
