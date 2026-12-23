@@ -13,7 +13,6 @@ from bleak.exc import BleakDBusError, BleakError
 from bleak_retry_connector import (
     BleakClientWithServiceCache,
     establish_connection,
-    retry_bluetooth_connection_error,
 )
 from bluetooth_data_tools import short_address
 from bluetooth_sensor_state_data import BluetoothData
@@ -29,6 +28,8 @@ _LOGGER = logging.getLogger(__name__)
 from functools import wraps
 
 MAX_CONFIG_ATTEMPTS = 3
+# The library's default is 4. More helps at the edge of Bluetooth range.
+MAX_CONNECT_ATTEMPTS = 7
 
 
 def retry_authentication(retries=3, delay=1):
@@ -408,7 +409,6 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
 
         return hr_status
 
-    @retry_bluetooth_connection_error(attempts=7)
     async def _connect_to_device(self, ble_device: BLEDevice):
         """Connect to the device with retries."""
         try:
@@ -416,6 +416,9 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                 BleakClientWithServiceCache,
                 ble_device,
                 ble_device.address,
+                # This already retries. Don't add another retry around it, because
+                # the two multiply while the lock keeps everything else waiting.
+                max_attempts=MAX_CONNECT_ATTEMPTS,
                 timeout=20.0,
             )
             if not self._client.services:
@@ -439,12 +442,6 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                     await asyncio.sleep(0.5)
                 if not self._client or not self._client.is_connected:
                     _LOGGER.error("Client not connected after reconnecting")
-                    return False
-            if not self._client.services:
-                await self._client.discover_services()
-                await asyncio.sleep(1)
-                if not self._client.services:
-                    _LOGGER.error("Services not discovered")
                     return False
             password_bytes = password.encode("utf-8")
             await self._client.write_gatt_char(
