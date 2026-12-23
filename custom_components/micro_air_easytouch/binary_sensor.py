@@ -97,6 +97,11 @@ class MicroAirEasyTouchFaultSensor(BinarySensorEntity):
         return zones.get(self._zone, {}).get("fault_num")
 
     @property
+    def available(self) -> bool:
+        """Return whether the thermostat answered the last status read."""
+        return self._data.available
+
+    @property
     def is_on(self) -> bool | None:
         """Return whether the zone reports a fault."""
         return None if self._fault is None else self._fault > 0

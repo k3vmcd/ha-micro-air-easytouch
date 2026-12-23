@@ -1,5 +1,9 @@
 """Fault sensors report each zone's fault code."""
 
+from unittest.mock import patch
+
+from homeassistant.helpers.entity_component import async_update_entity
+
 from .conftest import zone_status
 
 
@@ -39,3 +43,25 @@ async def test_zone_found_after_setup(
     await refresh(entry)
     assert hass.states.get(entity_id("binary_sensor", "fault_zone_1")).state == "off"
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_unavailable_while_thermostat_does_not_answer(
+    hass, thermostat, setup_integration, entity_id, refresh
+):
+    """An old reading is not shown as the current one."""
+    entry = await setup_integration()
+    entity = entity_id("binary_sensor", "fault_zone_0")
+    status, thermostat.status = thermostat.status, {}
+    await refresh(entry)
+    assert hass.states.get(entity).state == "unavailable"
+    thermostat.status = status
+    await refresh(entry)
+    assert hass.states.get(entity).state == "off"
+
+    # Out of Bluetooth range
+    climate = "custom_components.micro_air_easytouch.climate"
+    zone = hass.states.async_entity_ids("climate")[0]
+    with patch(f"{climate}.async_ble_device_from_address", return_value=None):
+        await async_update_entity(hass, zone)
+        await hass.async_block_till_done()
+    assert hass.states.get(entity).state == "unavailable"
