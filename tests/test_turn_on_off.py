@@ -38,6 +38,20 @@ async def test_turning_on_restores_the_mode(
     assert thermostat.changes[-1]["power"] == 1
 
 
+async def test_mode_known_while_system_power_is_off(
+    hass, thermostat, setup_integration, entity_id
+):
+    """The thermostat still reports the mode the zone will return to."""
+    thermostat.status["Z_sts"]["0"] = zone_status(mode=4)
+    thermostat.status["PRM"][1] = 3
+    await setup_integration()
+    zone = entity_id("climate", "climate_zone_0")
+    assert hass.states.get(zone).state == "off"
+
+    await _call(hass, "turn_on", zone)
+    assert thermostat.changes == [{"zone": 0, "power": 1, "mode": 4}]
+
+
 async def test_mode_is_kept_across_restarts(
     hass, thermostat, setup_integration, entity_id
 ):
