@@ -385,16 +385,24 @@ class MicroAirEasyTouchClimate(ClimateEntity):
             return ["off", "low", "high"]
         return ["off", "low", "high", "auto"]
 
+    def _error(self, translation_key: str) -> HomeAssistantError:
+        """Return an error that names this thermostat."""
+        return HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key=translation_key,
+            translation_placeholders={"address": self._mac_address},
+        )
+
     async def _async_send(self, ble_device: BLEDevice, message: dict[str, Any]) -> None:
         """Send a command, and raise if it did not reach the thermostat."""
         if not await self._data.send_command(self.hass, ble_device, message):
-            raise HomeAssistantError("The command did not reach the thermostat")
+            raise self._error("command_failed")
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
         ble_device = async_ble_device_from_address(self.hass, self._mac_address)
         if not ble_device:
-            raise HomeAssistantError("The thermostat was not found over Bluetooth")
+            raise self._error("not_in_range")
 
         changes = {"zone": self._zone, "power": 1}
         if ATTR_TEMPERATURE in kwargs:
@@ -417,7 +425,7 @@ class MicroAirEasyTouchClimate(ClimateEntity):
         """Set new target hvac mode."""
         ble_device = async_ble_device_from_address(self.hass, self._mac_address)
         if not ble_device:
-            raise HomeAssistantError("The thermostat was not found over Bluetooth")
+            raise self._error("not_in_range")
 
         mode = HA_MODE_TO_EASY_MODE.get(hvac_mode)
         if mode is not None:
@@ -435,7 +443,7 @@ class MicroAirEasyTouchClimate(ClimateEntity):
         """Set new target fan mode using standard Home Assistant names."""
         ble_device = async_ble_device_from_address(self.hass, self._mac_address)
         if not ble_device:
-            raise HomeAssistantError("The thermostat was not found over Bluetooth")
+            raise self._error("not_in_range")
 
         # Map standard name to device value
         if self.hvac_mode == HVACMode.FAN_ONLY:
