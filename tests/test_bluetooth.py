@@ -346,6 +346,18 @@ OFF, FAN, COOL, HEAT, DRY, AUTO = 0, 1, 2, 4, 6, 11
             {"target_temp_high": 78, "target_temp_low": 66},
             {"power": 1, "autoCool_sp": 78, "autoHeat_sp": 66},
         ),
+        (
+            OFF,
+            "set_temperature",
+            {"hvac_mode": "cool", "temperature": 71},
+            {"power": 1, "mode": 2, "cool_sp": 71},
+        ),
+        (
+            COOL,
+            "set_temperature",
+            {"hvac_mode": "off", "temperature": 71},
+            {"power": 0, "mode": 0},
+        ),
         (COOL, "set_hvac_mode", {"hvac_mode": "off"}, {"power": 0, "mode": 0}),
         (OFF, "set_hvac_mode", {"hvac_mode": "fan_only"}, {"power": 1, "mode": 1}),
         (OFF, "set_hvac_mode", {"hvac_mode": "cool"}, {"power": 1, "mode": 2}),
