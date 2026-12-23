@@ -6,6 +6,7 @@ import logging
 from homeassistant.components.button import ButtonEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.components.bluetooth import async_ble_device_from_address
@@ -47,6 +48,14 @@ class MicroAirEasyTouchRebootButton(ButtonEntity):
         _LOGGER.debug("Reboot button pressed")
         ble_device = async_ble_device_from_address(self.hass, self._mac_address)
         if not ble_device:
-            _LOGGER.error("Could not find BLE device for reboot: %s", self._mac_address)
-            return
-        await self._data.reboot_device(self.hass, ble_device)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="not_in_range",
+                translation_placeholders={"address": self._mac_address},
+            )
+        if not await self._data.reboot_device(self.hass, ble_device):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="command_failed",
+                translation_placeholders={"address": self._mac_address},
+            )

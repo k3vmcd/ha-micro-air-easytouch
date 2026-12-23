@@ -1,0 +1,70 @@
+name: Report a working setup
+description: Tell others which thermostat and equipment you confirmed.
+title: "Tested setup: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Reports like this fill the "Tested setups" table in the README. The diagnostics file also becomes an automated test, so that later changes keep working for your setup.
+  - type: input
+    id: version
+    attributes:
+      label: Integration version
+      placeholder: 0.4.0
+    validations:
+      required: true
+  - type: input
+    id: homeassistant
+    attributes:
+      label: Home Assistant version
+      placeholder: 2026.12.3
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Thermostat model
+      description: On the label, or in your order. For example, ASY-352-X03.
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Thermostat firmware
+      description: The EasyTouch app shows it. For example, 1.0.7.0.
+    validations:
+      required: true
+  - type: dropdown
+    id: zones
+    attributes:
+      label: Zones
+      options: ["1", "2", "3", "4 or more"]
+    validations:
+      required: true
+  - type: checkboxes
+    id: equipment
+    attributes:
+      label: Heating and cooling equipment
+      options:
+        - label: Air conditioner
+        - label: Heat pump
+        - label: Gas furnace
+        - label: Electric heat or heat strip
+        - label: Aqua-Hot or other hydronic heat
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics file
+      description: |
+        In Home Assistant, open **Settings > Devices & services > Micro-Air EasyTouch Thermostat**. Open the three-dot menu next to your thermostat, choose **Download diagnostics**, and drag the file here.
+
+        The email, password, serial number, and Bluetooth address are left out of the thermostat's data. Versions 0.3.0 and older don't have this download.
+    validations:
+      required: true
+  - type: textarea
+    id: tested
+    attributes:
+      label: What did you check?
+      description: For example, each zone's modes, target temperatures, fan speeds, and turning one zone off while another runs.
+    validations:
+      required: true
