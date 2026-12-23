@@ -60,6 +60,21 @@ async def test_system_power_off(thermostat, set_temperature):
     assert thermostat.changes == [{"zone": 0, "power": 1, "mode": 2, "cool_sp": 74}]
 
 
+@pytest.mark.parametrize(
+    ("current_mode", "hvac_mode", "temperature", "limits"),
+    [(4, "cool", 55, "60 and 90"), (4, "dry", 55, "60 and 90"), (2, "heat", 88, "40 and 85")],
+)
+async def test_range_of_the_new_mode(
+    thermostat, set_temperature, current_mode, hvac_mode, temperature, limits
+):
+    """The temperature has to fit the mode that is chosen, not the current one."""
+    config = {"MAV": 2071, "SPL": [60, 90, 40, 85], "MA": [0] * 16, "FA": [0] * 16}
+    thermostat.configs = {0: config, 1: config}
+    with pytest.raises(ServiceValidationError, match=f"between {limits}"):
+        await set_temperature(current_mode, hvac_mode=hvac_mode, temperature=temperature)
+    assert thermostat.changes == []
+
+
 async def test_unavailable_mode(thermostat, set_temperature):
     """A mode the entity does not offer is refused, and nothing is sent."""
     with pytest.raises(ServiceValidationError):

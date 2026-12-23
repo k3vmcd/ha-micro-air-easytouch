@@ -24,6 +24,7 @@ The connection code in `parser.py` was worked out on a real thermostat, and smal
 - `power` is system-wide. Sending `power: 0` stops every zone. To turn one zone off, send that zone's `mode: 0`.
 - `Z_sts` in the status holds 16 values for each zone. Value 10 is the mode that is set, 12 is the room temperature, and 15 holds flags for what is running now.
 - `PRM[1]` holds system-wide flags: 8 is power, 16 is schedule, and 64 is away.
+- `Get Config` answers what one zone supports: `MAV` has a bit for each mode, `SPL` holds the lowest and highest cooling and heating setpoints, and `FA` holds the fan choices by mode. It is read once.
 - Modes: 0 off, 1 fan, 2 cool, 3 heat, 4 furnace, 5 heat pump, 6 dry, 7 heat strip, 8 auto, 9 auto with heat strip, 10 auto with heat pump, 11 auto with furnace, 12 electric, 13 gas.
 - The thermostat doesn't report a wrong password. It just doesn't answer.
 - Firmware can add fields. Unknown modes and missing values must not raise an error or show as Off.

@@ -49,6 +49,12 @@
     "command_failed": {
       "message": "The thermostat {address} did not accept the command. Close the EasyTouch app on every phone and try again."
     },
+    "cool_setpoint_out_of_range": {
+      "message": "The cooling setpoint must be between {low} and {high} °F."
+    },
+    "heat_setpoint_out_of_range": {
+      "message": "The heating setpoint must be between {low} and {high} °F."
+    },
     "mode_not_available": {
       "message": "{mode} mode is not available on this thermostat."
     }
