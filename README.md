@@ -140,3 +140,7 @@ To release, run [Prepare a release](https://github.com/k3vmcd/ha-micro-air-easyt
 
 - Questions: [GitHub Discussions](https://github.com/k3vmcd/ha-micro-air-easytouch/discussions)
 - Bugs: [GitHub Issues](https://github.com/k3vmcd/ha-micro-air-easytouch/issues)
+
+### Sponsor
+
+This integration is free, and every feature stays free. If it's useful to you, you can [sponsor its upkeep](https://github.com/sponsors/k3vmcd) with a one-time or monthly gift. Sponsorship helps pay for test hardware and maintenance time. It's optional, and it doesn't change how bugs or questions are handled.
