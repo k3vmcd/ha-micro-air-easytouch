@@ -6,7 +6,11 @@ import pytest
 from homeassistant.core import State
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_component import async_update_entity
-from pytest_homeassistant_custom_component.common import mock_restore_cache
+
+try:
+    from pytest_homeassistant.common import mock_restore_cache
+except ModuleNotFoundError:  # Home Assistant versions before that package
+    from pytest_homeassistant_custom_component.common import mock_restore_cache
 
 from .conftest import DOMAIN, zone_status
 
