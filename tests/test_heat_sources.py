@@ -144,3 +144,24 @@ async def test_auto_never_switches_to_another_source(hass, thermostat, zone):
     await _call(hass, "set_preset_mode", entity, preset_mode="Furnace")
     await _call(hass, "set_hvac_mode", entity, hvac_mode="auto")
     assert thermostat.changes == [{"zone": 0, "mode": 11, "power": 1}]
+
+
+@pytest.mark.parametrize(
+    ("now", "hvac_mode", "sent"),
+    [(5, "auto", 10), (10, "heat", 5), (12, "auto", None)],
+)
+async def test_known_source_is_kept_without_a_configuration(
+    hass, thermostat, setup_integration, entity_id, now, hvac_mode, sent
+):
+    """The source in use is kept even if the zone's modes are not known."""
+    thermostat.configs = None
+    thermostat.status["Z_sts"]["0"] = zone_status(mode=now)
+    await setup_integration()
+    entity = entity_id("climate", "climate_zone_0")
+    if sent is None:
+        with pytest.raises(ServiceValidationError):
+            await _call(hass, "set_hvac_mode", entity, hvac_mode=hvac_mode)
+        assert thermostat.changes == []
+    else:
+        await _call(hass, "set_hvac_mode", entity, hvac_mode=hvac_mode)
+        assert thermostat.changes == [{"zone": 0, "mode": sent, "power": 1}]

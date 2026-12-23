@@ -423,18 +423,22 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
     def _easy_mode(self, hvac_mode: HVACMode) -> int | None:
         """Return the thermostat mode for a Home Assistant mode."""
         available = self._available_modes
-        if available is None or hvac_mode not in (HVACMode.HEAT, HVACMode.AUTO):
+        if hvac_mode not in (HVACMode.HEAT, HVACMode.AUTO):
             return HA_MODE_TO_EASY_MODE.get(hvac_mode)
         index = 0 if hvac_mode == HVACMode.HEAT else 1
-        if self._heat_source in (self.preset_modes or ()):
+        if self._heat_source and (
+            available is None or self._heat_source in (self.preset_modes or ())
+        ):
             mode = HEAT_SOURCES[self._heat_source][index]
-            if mode not in available:
+            if mode is None or (available is not None and mode not in available):
                 # Never fall back to a source that was not chosen
                 raise ServiceValidationError(
                     f"{self._heat_source} is not available in {hvac_mode} mode. "
                     "Choose another preset while the zone is off or cooling"
                 )
             return mode
+        if available is None:
+            return HA_MODE_TO_EASY_MODE.get(hvac_mode)
         return next(
             (modes[index] for modes in HEAT_SOURCES.values() if modes[index] in available),
             None,
