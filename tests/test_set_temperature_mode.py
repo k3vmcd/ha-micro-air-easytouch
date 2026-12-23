@@ -68,7 +68,8 @@ async def test_range_of_the_new_mode(
     thermostat, set_temperature, current_mode, hvac_mode, temperature, limits
 ):
     """The temperature has to fit the mode that is chosen, not the current one."""
-    config = {"MAV": 2071, "SPL": [60, 90, 40, 85], "MA": [0] * 16, "FA": [0] * 16}
+    # Off, fan, cool, furnace, dry, and auto with furnace
+    config = {"MAV": 2135, "SPL": [60, 90, 40, 85], "MA": [0] * 16, "FA": [0] * 16}
     thermostat.configs = {0: config, 1: config}
     with pytest.raises(ServiceValidationError, match=f"between {limits}"):
         await set_temperature(current_mode, hvac_mode=hvac_mode, temperature=temperature)
