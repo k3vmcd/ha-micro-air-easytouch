@@ -1,7 +1,6 @@
 """Heat sources are presets that Heat and Auto both use."""
 
 import asyncio
-from unittest.mock import MagicMock
 
 import pytest
 from homeassistant.core import State
@@ -13,7 +12,7 @@ try:
 except ModuleNotFoundError:  # Home Assistant versions before that package
     from pytest_homeassistant_custom_component.common import mock_restore_cache
 
-from .conftest import DOMAIN, MAC, zone_status
+from .conftest import DOMAIN, zone_status
 
 
 def _config(*modes):
@@ -238,13 +237,12 @@ async def test_poll_between_two_choices_keeps_the_last(hass, thermostat, zone, m
     while len(started) < 2:
         await asyncio.sleep(0)
 
+    # Home Assistant polls after each call
+    thermostat.status["Z_sts"]["0"] = zone_status(mode=4)
     finish[0].set()
     await first
-    thermostat.status["Z_sts"]["0"] = zone_status(mode=4)
-    await data.get_zone_status(hass, MagicMock(address=MAC), 0)
     assert hass.states.get(entity).attributes["preset_mode"] == "Heat Pump"
 
-    # Home Assistant polls again after the second call
     thermostat.status["Z_sts"]["0"] = zone_status(mode=5)
     finish[1].set()
     await second
