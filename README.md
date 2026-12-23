@@ -13,6 +13,7 @@ This integration exposes your EasyTouch thermostat as a native Home Assistant cl
 Core:
 - Climate entity per zone (temperature, HVAC mode, fan mode, setpoints)
 - Automatic multi-zone detection, single-zone and multi-zone units are both supported
+- Zones turn off independently, and a system powered off at the thermostat shows as off in Home Assistant
 - Ambient temperature sensor from the faceplate
 - HVAC modes: Heat, Cool, Auto, Dry
 - Setpoint limits read from the thermostat for each zone, separately for heating and cooling
@@ -24,7 +25,7 @@ Additional:
 - Diagnostics download to attach to a problem report, with your login, serial number, and Bluetooth address left out
 
 Known limitations:
-- When the unit is powered off from the device itself, this state is not reflected in Home Assistant
+- Turning a zone on also turns the system on if it was off, so the other zones resume the modes they were last set to
 - Whenever the manufacturer mobile app connects to the device via bluetooth, Home Assistant will be temporarily disconnected and does not receive data
 
 ## Tested setups

@@ -9,6 +9,9 @@ UUIDS = {
     "unknown":    '00002a05-0000-1000-8000-00805f9b34fb',
 }
 
+# Device-wide flags in the second value of the status "PRM" array
+SYSTEM_FLAG_POWER = 0x08
+
 # Map EasyTouch modes to Home Assistant HVAC modes
 HA_MODE_TO_EASY_MODE = {
     HVACMode.OFF: 0,

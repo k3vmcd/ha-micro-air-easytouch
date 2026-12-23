@@ -231,6 +231,8 @@ class MicroAirEasyTouchClimate(ClimateEntity):
         if full_data and self._zone in full_data.get("zones", {}):
             self._state = full_data["zones"][self._zone]
             self._attr_available = True
+        if full_data:
+            # System power can change even if this zone is missing
             self.schedule_update_ha_state()
 
     async def async_added_to_hass(self) -> None:
@@ -287,27 +289,32 @@ class MicroAirEasyTouchClimate(ClimateEntity):
         return self._state.get("facePlateTemperature")
 
     @property
+    def _zone_mode(self) -> HVACMode:
+        """Return the mode the zone is set to, even while system power is off."""
+        return EASY_MODE_TO_HA_MODE.get(self._state.get("mode_num", 0), HVACMode.OFF)
+
+    @property
     def target_temperature(self) -> float | None:
         """Return the target temperature."""
-        if self.hvac_mode == HVACMode.COOL:
+        if self._zone_mode == HVACMode.COOL:
             return self._state.get("cool_sp")
-        elif self.hvac_mode == HVACMode.HEAT:
+        elif self._zone_mode == HVACMode.HEAT:
             return self._state.get("heat_sp")
-        elif self.hvac_mode == HVACMode.DRY:
+        elif self._zone_mode == HVACMode.DRY:
             return self._state.get("dry_sp")
         return None
 
     @property
     def target_temperature_high(self) -> float | None:
         """Return the high target temperature."""
-        if self.hvac_mode == HVACMode.AUTO:
+        if self._zone_mode == HVACMode.AUTO:
             return self._state.get("autoCool_sp")
         return None
 
     @property
     def target_temperature_low(self) -> float | None:
         """Return the low target temperature."""
-        if self.hvac_mode == HVACMode.AUTO:
+        if self._zone_mode == HVACMode.AUTO:
             return self._state.get("autoHeat_sp")
         return None
 
@@ -318,9 +325,9 @@ class MicroAirEasyTouchClimate(ClimateEntity):
         default = (super().min_temp, super().max_temp)
         cool = config.get("cool_limits", default)
         heat = config.get("heat_limits", default)
-        if self.hvac_mode in (HVACMode.COOL, HVACMode.DRY):
+        if self._zone_mode in (HVACMode.COOL, HVACMode.DRY):
             return cool
-        if self.hvac_mode == HVACMode.HEAT:
+        if self._zone_mode == HVACMode.HEAT:
             return heat
         return min(heat[0], cool[0]), max(heat[1], cool[1])
 
@@ -348,8 +355,10 @@ class MicroAirEasyTouchClimate(ClimateEntity):
     @property
     def hvac_mode(self) -> HVACMode:
         """Return hvac operation mode."""
-        mode_num = self._state.get("mode_num", 0)
-        return EASY_MODE_TO_HA_MODE.get(mode_num, HVACMode.OFF)
+        if self._data.current_state.get("system_power") is False:
+            # The whole system is off, so the zone's own mode is not running.
+            return HVACMode.OFF
+        return self._zone_mode
 
     @property
     def hvac_action(self) -> HVACAction | None:
@@ -413,14 +422,14 @@ class MicroAirEasyTouchClimate(ClimateEntity):
             _LOGGER.error("Could not find BLE device")
             return
 
-        changes = {"zone": self._zone, "power": 1}
+        changes = {}
         if ATTR_TEMPERATURE in kwargs:
             temp = round(kwargs[ATTR_TEMPERATURE])
-            if self.hvac_mode == HVACMode.COOL:
+            if self._zone_mode == HVACMode.COOL:
                 changes["cool_sp"] = temp
-            elif self.hvac_mode == HVACMode.HEAT:
+            elif self._zone_mode == HVACMode.HEAT:
                 changes["heat_sp"] = temp
-            elif self.hvac_mode == HVACMode.DRY:
+            elif self._zone_mode == HVACMode.DRY:
                 changes["dry_sp"] = temp
         elif "target_temp_high" in kwargs and "target_temp_low" in kwargs:
             changes["autoCool_sp"] = round(kwargs["target_temp_high"])
@@ -428,9 +437,16 @@ class MicroAirEasyTouchClimate(ClimateEntity):
             self._check_range("cool", changes["autoCool_sp"])
             self._check_range("heat", changes["autoHeat_sp"])
 
-        if changes:
-            message = {"Type": "Change", "Changes": changes}
-            await self._data.send_command(self.hass, ble_device, message)
+        if not changes:
+            _LOGGER.debug("Zone %s has no setpoint to change", self._zone)
+            return
+        target = {"zone": self._zone}
+        if self._data.current_state.get("system_power") is not False:
+            # "power" is system-wide, so it is left out while the system is off:
+            # changing a setpoint must not switch every zone on.
+            target["power"] = 1
+        message = {"Type": "Change", "Changes": target | changes}
+        await self._data.send_command(self.hass, ble_device, message)
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new target hvac mode."""
@@ -441,14 +457,15 @@ class MicroAirEasyTouchClimate(ClimateEntity):
 
         mode = HA_MODE_TO_EASY_MODE.get(hvac_mode)
         if mode is not None:
-            message = {
-                "Type": "Change",
-                "Changes": {
-                    "zone": self._zone,
-                    "power": 0 if hvac_mode == HVACMode.OFF else 1,
-                    "mode": mode,
-                },
-            }
+            changes = {"zone": self._zone}
+            if hvac_mode != HVACMode.OFF:
+                changes["power"] = 1
+            elif len(self._data.known_zones) == 1:
+                # "power" is system-wide. Only a single-zone unit may use it to
+                # turn off, otherwise every other zone would stop as well.
+                changes["power"] = 0
+            changes["mode"] = mode
+            message = {"Type": "Change", "Changes": changes}
             await self._data.send_command(self.hass, ble_device, message)
 
     async def async_set_fan_mode(self, fan_mode: str) -> None:
