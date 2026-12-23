@@ -1,0 +1,58 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "description": "Choose the thermostat to set up.",
+        "data": {
+          "address": "Thermostat"
+        }
+      },
+      "password": {
+        "title": "Sign in to {name}",
+        "description": "Use the email and password from the Micro-Air EasyTouch app. Close the app on every phone first, because the thermostat accepts one Bluetooth connection at a time.",
+        "data": {
+          "username": "Email",
+          "password": "Password"
+        }
+      }
+    },
+    "abort": {
+      "not_supported": "This device is not supported.",
+      "no_devices_found": "No thermostat was found over Bluetooth.",
+      "already_in_progress": "This thermostat is already being set up.",
+      "already_configured": "This thermostat is already set up."
+    }
+  },
+  "exceptions": {
+    "unknown_address": {
+      "message": "No EasyTouch thermostat with the address {address} is set up and running."
+    },
+    "not_in_range": {
+      "message": "Home Assistant can't reach the thermostat {address} over Bluetooth."
+    },
+    "command_failed": {
+      "message": "The thermostat {address} did not accept the command. Close the EasyTouch app on every phone and try again."
+    }
+  },
+  "services": {
+    "set_location": {
+      "name": "Set location",
+      "description": "Sets the location that the thermostat shows the local weather for.",
+      "fields": {
+        "address": {
+          "name": "MAC address",
+          "description": "The Bluetooth address of the thermostat."
+        },
+        "latitude": {
+          "name": "Latitude",
+          "description": "Between -90 and 90."
+        },
+        "longitude": {
+          "name": "Longitude",
+          "description": "Between -180 and 180."
+        }
+      }
+    }
+  }
+}
