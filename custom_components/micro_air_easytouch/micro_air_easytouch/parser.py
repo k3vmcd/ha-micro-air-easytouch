@@ -294,6 +294,9 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         hr_status = {}
         hr_status["SN"] = status.get("SN", "Unknown")
         hr_status["ALL"] = status
+        hr_status["system_flags"] = system_flags
+        # Only firmware with home and away settings reports this key
+        hr_status["supports_away"] = "hA" in status
         if system_flags is not None:
             hr_status["system_power"] = bool(system_flags & SYSTEM_FLAG_POWER)
 

@@ -51,6 +51,17 @@
       "current_temperature": {
         "name": "Current Temperature"
       }
+    },
+    "switch": {
+      "system_power": {
+        "name": "System power"
+      },
+      "schedule": {
+        "name": "Schedule"
+      },
+      "away_mode": {
+        "name": "Away mode"
+      }
     }
   },
   "exceptions": {
