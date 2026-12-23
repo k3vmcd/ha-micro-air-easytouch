@@ -15,6 +15,7 @@ Core:
 - Automatic multi-zone detection, single-zone and multi-zone units are both supported
 - Ambient temperature sensor from the faceplate
 - HVAC modes: Heat, Cool, Auto, Dry
+- Setpoint limits read from the thermostat for each zone, separately for heating and cooling
 - Fan modes: Off, Low, High, Auto (where supported by the current HVAC mode)
 
 Additional:
