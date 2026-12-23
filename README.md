@@ -15,6 +15,7 @@ Core:
 - Automatic multi-zone detection, single-zone and multi-zone units are both supported
 - Zones turn off independently, and a system powered off at the thermostat shows as off in Home Assistant
 - Ambient temperature sensor from the faceplate
+- Outdoor temperature sensor, on thermostats that have local weather or an outside sensor
 - HVAC modes: Heat, Cool, Auto, Dry
 - Fan modes: Off, Low, High, Auto (where supported by the current HVAC mode)
 
