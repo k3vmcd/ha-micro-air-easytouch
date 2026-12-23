@@ -62,6 +62,8 @@ async def test_unavailable_while_thermostat_does_not_answer(
     status, thermostat.status = thermostat.status, {}
     await refresh(entry)
     assert hass.states.get(entity).state == "unavailable"
+    zones = [state.state for state in hass.states.async_all("climate")]
+    assert zones == ["unavailable", "unavailable"]
     thermostat.status = status
     await refresh(entry)
     assert hass.states.get(entity).state == "61"
