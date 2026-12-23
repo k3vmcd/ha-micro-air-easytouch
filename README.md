@@ -52,9 +52,19 @@ If yours works, please [report it](https://github.com/k3vmcd/ha-micro-air-easyto
 
 ## Installation
 
-### Option 1: HACS (recommended)
+### Option 1: Marketplace (Home Assistant 2026.11 or newer)
 
-This repository is not yet in the HACS default store, so it needs to be added as a custom repository:
+This repository is not in the Marketplace catalog yet, so add it from its link:
+
+1. In Home Assistant, go to **Settings > Marketplace**
+2. In the upper-right corner, select **Add from link**. If Home Assistant asks you to connect a GitHub account, follow its steps.
+3. Enter `https://github.com/k3vmcd/ha-micro-air-easytouch` and select **Add**
+4. Open **Micro-Air EasyTouch Thermostat** in the list and select **Install**
+5. If Home Assistant asks for a restart, restart it
+
+### Option 2: HACS (Home Assistant older than 2026.11)
+
+Add this repository to HACS as a custom repository:
 
 1. In Home Assistant, open **HACS**
 2. Click the three-dot menu in the top right corner and choose **Custom repositories**
@@ -64,7 +74,7 @@ This repository is not yet in the HACS default store, so it needs to be added as
 6. Find **Micro-Air EasyTouch Thermostat** in HACS and click **Download**
 7. Restart Home Assistant
 
-### Option 2: Manual installation
+### Option 3: Manual installation
 
 1. Download the latest release from the [Releases page](https://github.com/k3vmcd/ha-micro-air-easytouch/releases)
 2. Copy the `custom_components/micro_air_easytouch` folder into the `custom_components` folder of your Home Assistant configuration directory (create the folder if it doesn't exist)
