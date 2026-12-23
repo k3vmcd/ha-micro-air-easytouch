@@ -320,6 +320,9 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                 zone_status["heat_fan_mode_num"] = info[11]  # Fan setting in heat mode
                 zone_status["facePlateTemperature"] = info[12]
                 zone_status["current_mode_num"] = info[15]
+                # The same value as separate bits. Others in it qualify these.
+                zone_status["cooling"] = bool(info[15] & 0x02)
+                zone_status["heating"] = bool(info[15] & 0x04)
 
                 # Map modes
                 if zone_status["current_mode_num"] in modes:
