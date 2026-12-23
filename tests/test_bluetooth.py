@@ -363,15 +363,22 @@ async def test_two_zones(hass, radio, start) -> None:
     ]
 
 
-async def test_set_location(hass, radio, start) -> None:
-    """The location is a status request with the coordinates as text."""
+@pytest.mark.parametrize(
+    ("latitude", "longitude"),
+    [(40, -74), (40.000001, -74.000001), ("40", "-74.0")],
+)
+async def test_set_location(hass, radio, start, latitude, longitude) -> None:
+    """The location is a status request with the coordinates as text.
+
+    Node-RED and templates can send the coordinates as text too.
+    """
     await start(zone_status())
     radio.take_log()
 
     await hass.services.async_call(
         DOMAIN,
         "set_location",
-        {"address": MAC, "latitude": 40, "longitude": -74},
+        {"address": MAC, "latitude": latitude, "longitude": longitude},
         blocking=True,
     )
     assert radio.take_log() == [
