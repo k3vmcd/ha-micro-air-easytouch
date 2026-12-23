@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit reads the project's rules from AGENTS.md by itself.
+inheritance: true
+reviews:
+  auto_review:
+    # The free plan's reviews run out quickly. Comment "@coderabbitai review"
+    # to have later commits on a pull request reviewed.
+    auto_incremental_review: false
+    ignore_usernames: ["dependabot[bot]"]

@@ -21,10 +21,24 @@ Core:
 Additional:
 - Reboot button for the thermostat
 - `set_location` service so the device can display local weather
+- Diagnostics download to attach to a problem report, with your login, serial number, and Bluetooth address left out
 
 Known limitations:
 - When the unit is powered off from the device itself, this state is not reflected in Home Assistant
 - Whenever the manufacturer mobile app connects to the device via bluetooth, Home Assistant will be temporarily disconnected and does not receive data
+
+## Tested setups
+
+The maintainer has one thermostat, so other setups depend on reports from owners.
+
+| Setup | Status |
+|---|---|
+| 1 zone, ASY-352-X03, air conditioner | The maintainer's own thermostat |
+| 2 zones, ASY-355, and 2 zones, model 353 | Reported working before 0.3.0 ([#19](https://github.com/k3vmcd/ha-micro-air-easytouch/issues/19), [#31](https://github.com/k3vmcd/ha-micro-air-easytouch/issues/31)) |
+| 3 zones, ASY-350-X01 | Reported working before 0.3.0 ([#19](https://github.com/k3vmcd/ha-micro-air-easytouch/issues/19)) |
+| Heat pump, Aqua-Hot, or more than one heat source | Not all modes work yet ([#28](https://github.com/k3vmcd/ha-micro-air-easytouch/issues/28), [#32](https://github.com/k3vmcd/ha-micro-air-easytouch/issues/32)) |
+
+If yours works, please [report it](https://github.com/k3vmcd/ha-micro-air-easytouch/issues/new?template=2_working_setup.yml). Your diagnostics file becomes a test that keeps it working.
 
 ## Requirements
 
@@ -57,7 +71,7 @@ This repository is not yet in the HACS default store, so it needs to be added as
 1. Go to **Settings > Devices & Services**
 2. Home Assistant should auto-discover the thermostat over Bluetooth and notify you. If not, click **Add Integration** and search for **Micro-Air EasyTouch**
 3. When prompted for credentials, enter the same email and password you use to sign in to the Micro-Air mobile app
-4. Confirm the discovered device
+4. Home Assistant signs in to the thermostat to check them, which can take a minute
 
 Home Assistant creates one climate entity per zone: one for single-zone units, one per zone for multi-zone units.
 
@@ -89,8 +103,11 @@ Pairs well with an automation that updates location from a `device_tracker` or `
 
 ## Troubleshooting
 
+**Setup finishes, but the thermostat stays unavailable**
+Use the same email and password you use to log in to the Micro-Air mobile app, with the same upper and lower case. There is no separate password for this integration. The thermostat doesn't say when a password is wrong, so also close the app on every phone and check the Bluetooth range. To change the password, delete the thermostat in **Settings > Devices & services** and add it again.
+
 **"Invalid auth" during setup**
-Use the same email and password you use to log in to the Micro-Air mobile app. There is no separate password for this integration.
+Version 0.3.0 and older always show this when you choose **Add Integration**, even with the right password. Update, or set up the thermostat from its discovery notification instead.
 
 **HACS says the repository is invalid**
 Make sure **Integration** is selected as the type when you add the custom repository. This is the most common cause of that error.
@@ -111,7 +128,9 @@ scripts/test beta     # newest beta
 scripts/test oldest   # the minimum version in hacs.json
 ```
 
-The same checks run on every pull request, and weekly against new Home Assistant versions.
+The same checks run on every pull request, and weekly against new Home Assistant versions. [AGENTS.md](AGENTS.md) explains the protocol and the rules for changes.
+
+To release, run [Prepare a release](https://github.com/k3vmcd/ha-micro-air-easytouch/actions/workflows/release.yaml), and then check and publish the draft it creates. It chooses the version: 0.4.0 after 0.3.0, or 0.4.0b1 for a pre-release. Type a version only to use another one, such as 0.4.1 for a small fix.
 
 ## Support
 
