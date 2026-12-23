@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Run the tests in a fresh environment. Needs uv: https://docs.astral.sh/uv/
+#
+#   scripts/test          newest Home Assistant release
+#   scripts/test beta     newest beta, or the newest release if it is newer
+#   scripts/test oldest   the version that hacs.json names as the minimum
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+case "${1:-newest}" in
+  newest)
+    python=3.14
+    packages=("pytest-homeassistant[bluetooth]")
+    ;;
+  beta)
+    python=3.14
+    packages=("pytest-homeassistant[bluetooth]>=2026.0b0" "homeassistant>=2026.0b0")
+    ;;
+  oldest)
+    # Change these together with the version in hacs.json. The Bluetooth
+    # packages are the ones in that version's bluetooth and usb manifests.
+    python=3.12
+    packages=(
+      "homeassistant==$(sed -n 's/.*"homeassistant": *"\([^"]*\)".*/\1/p' hacs.json)"
+      "pytest-homeassistant-custom-component"
+      "josepy<2"
+      "bleak-retry-connector==3.5.0"
+      "bleak==0.22.2"
+      "bluetooth-adapters==0.19.4"
+      "bluetooth-auto-recovery==1.4.2"
+      "bluetooth-data-tools==1.20.0"
+      "dbus-fast==2.24.0"
+      "habluetooth==3.4.0"
+      "pyserial==3.5"
+      "pyudev==0.24.1"
+    )
+    ;;
+  *)
+    echo "Usage: scripts/test [newest|beta|oldest] [pytest arguments]" >&2
+    exit 2
+    ;;
+esac
+shift || true
+
+environment=$(mktemp -d)
+trap 'rm -rf "$environment"' EXIT
+uv venv --quiet --python "$python" "$environment/venv"
+run="$environment/venv/bin/python"
+
+uv pip install --quiet --python "$run" "${packages[@]}" bluetooth-sensor-state-data
+
+"$run" -c 'from importlib.metadata import version; print("Home Assistant", version("homeassistant"))'
+"$run" -m pytest "$@"
