@@ -19,19 +19,3 @@ HA_MODE_TO_EASY_MODE = {
     HVACMode.AUTO: 11,
 }
 EASY_MODE_TO_HA_MODE = {v: k for k, v in HA_MODE_TO_EASY_MODE.items()}
-
-# Fan mode mappings (general and mode-specific)
-FAN_MODES_FULL = {
-    "off": 0,
-    "manualL": 1,
-    "manualH": 2,
-    "cycledL": 65,
-    "cycledH": 66,
-    "full auto": 128,
-}
-FAN_MODES_FAN_ONLY = {
-    "off": 0,
-    "low": 1,  # manualL
-    "high": 2,  # manualH
-}
-FAN_MODES_REVERSE = {v: k for k, v in FAN_MODES_FULL.items()}
