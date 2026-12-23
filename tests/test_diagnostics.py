@@ -44,6 +44,21 @@ async def test_diagnostics(hass, thermostat, setup_integration) -> None:
         assert private not in text
 
 
+async def test_zone_configs(hass, thermostat, setup_integration) -> None:
+    """What each zone supports is there, without anything unknown."""
+    config = {"MAV": 7, "SPL": [60, 90, 40, 85], "FA": [0] * 16, "MA": [0] * 16}
+    thermostat.configs = {0: config | {"NEW": "My RV"}, 1: {}}
+    entry = await setup_integration()
+
+    with patch(f"{PACKAGE}.diagnostics.async_last_service_info", return_value=None):
+        diagnostics = await async_get_config_entry_diagnostics(hass, entry)
+
+    assert diagnostics["zone_configs"] == {
+        0: {"Zone": 0, **config, "NEW": "**REDACTED** (str)"},
+        1: {"Zone": 1},
+    }
+
+
 async def test_diagnostics_without_status(hass, setup_integration) -> None:
     """A thermostat that never answered still gives a download."""
     entry = await setup_integration()
