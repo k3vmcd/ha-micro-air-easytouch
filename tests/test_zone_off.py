@@ -1,5 +1,7 @@
 """Zones turn off on their own, and system power is respected."""
 
+import json
+
 import pytest
 
 from .conftest import zone_status
@@ -70,20 +72,37 @@ async def test_missing_flags_do_not_mean_off(
     assert hass.states.get(entity_id("climate", "climate_zone_0")).state == "cool"
 
 
-async def test_setpoint_does_not_touch_power(
+async def test_setpoint_does_not_switch_the_system_on(
     hass, thermostat, setup_integration, entity_id, refresh
 ):
-    """A setpoint change never switches the system on."""
+    """A running system gets the 0.3.0 command, a zone without a setpoint none."""
     entry = await setup_integration()
     zone = entity_id("climate", "climate_zone_0")
     await _call(hass, "set_temperature", zone, temperature=74)
-    assert thermostat.changes == [{"zone": 0, "cool_sp": 74}]
+    assert thermostat.changes == [{"zone": 0, "power": 1, "cool_sp": 74}]
 
     thermostat.sent.clear()
     thermostat.status["Z_sts"]["0"] = zone_status(mode=0)
     await refresh(entry)
     await _call(hass, "set_temperature", zone, temperature=70)
     assert thermostat.changes == []
+
+
+async def test_single_zone_commands_are_the_same_as_in_0_3_0(
+    hass, thermostat, setup_integration, entity_id
+):
+    """The exact text is compared, because it is known to work on hardware."""
+    del thermostat.status["Z_sts"]["1"]
+    await setup_integration()
+    zone = entity_id("climate", "climate")
+    await _call(hass, "set_temperature", zone, temperature=74)
+    await _call(hass, "set_hvac_mode", zone, hvac_mode="off")
+    await _call(hass, "set_hvac_mode", zone, hvac_mode="cool")
+    assert [json.dumps(changes) for changes in thermostat.changes] == [
+        '{"zone": 0, "power": 1, "cool_sp": 74}',
+        '{"zone": 0, "power": 0, "mode": 0}',
+        '{"zone": 0, "power": 1, "mode": 2}',
+    ]
 
 
 async def test_setpoint_while_system_power_is_off(
