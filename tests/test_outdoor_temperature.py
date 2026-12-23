@@ -1,7 +1,10 @@
 """Outdoor temperature from local weather or an outside sensor."""
 
+from unittest.mock import patch
+
 import pytest
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entity_component import async_update_entity
 
 from .conftest import DOMAIN, MAC, zone_status
 
@@ -47,3 +50,26 @@ async def test_added_when_a_reading_arrives(
     await refresh(entry)
     assert hass.states.get(sensor).state == "unknown"
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_unavailable_while_thermostat_does_not_answer(
+    hass, thermostat, setup_integration, entity_id, refresh
+):
+    """An old reading is not shown as the current one."""
+    thermostat.status["PRM"][2] = 61
+    entry = await setup_integration()
+    entity = entity_id("sensor", "outdoor_temperature")
+    status, thermostat.status = thermostat.status, {}
+    await refresh(entry)
+    assert hass.states.get(entity).state == "unavailable"
+    thermostat.status = status
+    await refresh(entry)
+    assert hass.states.get(entity).state == "61"
+
+    # Out of Bluetooth range
+    climate = "custom_components.micro_air_easytouch.climate"
+    zone = hass.states.async_entity_ids("climate")[0]
+    with patch(f"{climate}.async_ble_device_from_address", return_value=None):
+        await async_update_entity(hass, zone)
+        await hass.async_block_till_done()
+    assert hass.states.get(entity).state == "unavailable"

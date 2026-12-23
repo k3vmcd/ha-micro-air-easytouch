@@ -108,6 +108,8 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         self._max_delay = 6.0
         self._notification_task = None
         self._ble_device = None
+        # Whether the last attempt to read the status succeeded
+        self.available = False
         self.current_state: dict = {}
         self._last_status_time: float = 0.0
         self._update_callbacks: list[Callable[[], None]] = []
@@ -120,6 +122,7 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
     def register_callback(self, callback: Callable[[], None]) -> None:
         """Register a callback invoked after every successful state fetch.
 
+        It is also invoked when the thermostat stops answering, see `available`.
         Callbacks are called synchronously from within the HA event loop each
         time the climate platform successfully decrypts a new device state.
         Use async_write_ha_state() inside the callback to push updates to HA.
@@ -135,6 +138,12 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                 "Attempted to unregister a callback that was not registered: %r",
                 callback,
             )
+
+    def mark_unavailable(self) -> None:
+        """Record that the status could not be read, and tell every entity."""
+        if self.available:
+            self.available = False
+            self._notify_callbacks()
 
     def _notify_callbacks(self) -> None:
         """Notify all registered callbacks that state has been updated."""
@@ -599,14 +608,17 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                         if decrypted and any(decrypted.get("zones", {}).values()):
                             self.current_state = decrypted
                             self._last_status_time = time.monotonic()
+                            self.available = True
                             self._notify_callbacks()
                             return decrypted
                         _LOGGER.warning(
                             "Device returned no usable zone data for zone %s", zone
                         )
+                self.mark_unavailable()
                 return None
             except Exception as e:
                 _LOGGER.error("Failed to get zone status for zone %s: %s", zone, str(e))
+                self.mark_unavailable()
                 return None
 
     async def send_command(self, hass, ble_device: BLEDevice, command: dict) -> bool:

@@ -104,6 +104,11 @@ class MicroAirEasyTouchOutdoorSensor(MicroAirEasyTouchTemperatureSensor):
         self._attr_name = "Outdoor Temperature"
 
     @property
+    def available(self) -> bool:
+        """Return whether the thermostat answered the last status read."""
+        return self._data.available
+
+    @property
     def native_value(self) -> float | None:
         """Return the outdoor temperature from shared device state."""
         return self._data.current_state.get("outdoor_temperature")

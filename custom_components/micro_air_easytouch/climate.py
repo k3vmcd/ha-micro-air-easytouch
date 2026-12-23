@@ -242,7 +242,7 @@ class MicroAirEasyTouchClimate(ClimateEntity):
         from a single BLE transaction.
         """
         full_data = self._data.current_state
-        if full_data and self._zone in full_data.get("zones", {}):
+        if self._data.available and self._zone in full_data.get("zones", {}):
             self._state = full_data["zones"][self._zone]
             self._attr_available = True
             self.schedule_update_ha_state()
@@ -268,6 +268,7 @@ class MicroAirEasyTouchClimate(ClimateEntity):
         ble_device = async_ble_device_from_address(self.hass, self._mac_address)
         if not ble_device:
             _LOGGER.debug("BLE device not currently visible: %s", self._mac_address)
+            self._data.mark_unavailable()
             self._attr_available = False
             self.async_write_ha_state()
             return
