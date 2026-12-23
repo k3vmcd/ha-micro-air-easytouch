@@ -1,0 +1,133 @@
+"""Heat sources are presets that Heat and Auto both use."""
+
+import pytest
+from homeassistant.core import State
+from homeassistant.exceptions import ServiceValidationError
+from pytest_homeassistant_custom_component.common import mock_restore_cache
+
+from .conftest import zone_status
+
+
+def _config(*modes):
+    return {
+        "MAV": sum(1 << mode for mode in modes),
+        "SPL": [60, 90, 40, 85],
+        "MA": [0] * 16,
+        "FA": [0] * 16,
+    }
+
+
+async def _call(hass, service, entity_id, **data):
+    await hass.services.async_call(
+        "climate", service, {"entity_id": entity_id, **data}, blocking=True
+    )
+
+
+@pytest.fixture
+def zone(hass, thermostat, setup_integration, entity_id):
+    """Return a function that sets up zone 0 with some modes."""
+
+    async def _zone(*modes, now=2):
+        thermostat.configs = {0: _config(*modes), 1: _config(0, 1, 2)}
+        thermostat.status["Z_sts"]["0"] = zone_status(mode=now)
+        await setup_integration()
+        return entity_id("climate", "climate_zone_0")
+
+    return _zone
+
+
+async def test_only_supported_modes(hass, zone, entity_id):
+    """Zones offer their own modes, and presets only when there is a choice."""
+    first = hass.states.get(await zone(0, 1, 2, 4, 5, 10, 11)).attributes
+    assert first["hvac_modes"] == ["off", "fan_only", "cool", "heat", "auto"]
+    assert first["preset_modes"] == ["Furnace", "Heat Pump"]
+    second = hass.states.get(entity_id("climate", "climate_zone_1")).attributes
+    assert second["hvac_modes"] == ["off", "fan_only", "cool"]
+    assert "preset_modes" not in second
+
+
+@pytest.mark.parametrize(
+    ("mode", "state", "preset"),
+    [
+        (3, "heat", "Heat"),
+        (4, "heat", "Furnace"),
+        (5, "heat", "Heat Pump"),
+        (7, "heat", "Heat Strip"),
+        (8, "auto", "Heat"),
+        (9, "auto", "Heat Strip"),
+        (10, "auto", "Heat Pump"),
+        (11, "auto", "Furnace"),
+        (12, "heat", "Electric"),
+        (13, "heat", "Gas"),
+    ],
+)
+async def test_every_heating_mode_is_shown(hass, zone, mode, state, preset):
+    """No heating mode is shown as off any more."""
+    result = hass.states.get(await zone(*range(14), now=mode))
+    assert (result.state, result.attributes["preset_mode"]) == (state, preset)
+    setpoint = "temperature" if state == "heat" else "target_temp_low"
+    assert result.attributes[setpoint] == (66 if state == "heat" else 68)
+
+
+async def test_choosing_a_source(hass, thermostat, zone):
+    """The preset applies now in heat, and later from other modes."""
+    entity = await zone(0, 1, 2, 4, 5, 10, 11)
+    await _call(hass, "set_preset_mode", entity, preset_mode="Heat Pump")
+    assert thermostat.changes == []
+    assert hass.states.get(entity).attributes["preset_mode"] == "Heat Pump"
+
+    await _call(hass, "set_hvac_mode", entity, hvac_mode="auto")
+    assert thermostat.changes[-1]["mode"] == 10
+    thermostat.status["Z_sts"]["0"] = zone_status(mode=5)
+    await _call(hass, "set_hvac_mode", entity, hvac_mode="heat")
+    assert thermostat.changes[-1]["mode"] == 5
+
+    thermostat.status["Z_sts"]["0"] = zone_status(mode=4)
+    await _call(hass, "set_preset_mode", entity, preset_mode="Furnace")
+    assert thermostat.changes[-1]["mode"] == 4
+    assert hass.states.get(entity).attributes["preset_mode"] == "Furnace"
+
+
+async def test_first_available_source_is_the_default(hass, thermostat, zone):
+    """Without a furnace, heat uses what the zone has."""
+    entity = await zone(0, 2, 5, 10)
+    await _call(hass, "set_hvac_mode", entity, hvac_mode="heat")
+    assert thermostat.changes[-1]["mode"] == 5
+
+
+async def test_source_not_available_in_auto(hass, thermostat, zone):
+    """A source without an auto mode is refused while in auto."""
+    entity = await zone(0, 2, 4, 5, 11, now=11)
+    with pytest.raises(ServiceValidationError, match="Heat Pump is not available"):
+        await _call(hass, "set_preset_mode", entity, preset_mode="Heat Pump")
+    assert thermostat.changes == []
+    assert hass.states.get(entity).attributes["preset_mode"] == "Furnace"
+
+
+async def test_choice_survives_a_restart(hass, thermostat, zone):
+    """The source is restored, since the thermostat does not report it."""
+    entity = "climate.easytouch_zone_0_zone_0"
+    mock_restore_cache(hass, [State(entity, "cool", {"preset_mode": "Heat Pump"})])
+    assert await zone(0, 2, 4, 5) == entity
+    await _call(hass, "set_hvac_mode", entity, hvac_mode="heat")
+    assert thermostat.changes[-1]["mode"] == 5
+
+
+async def test_unknown_configuration_keeps_old_behavior(
+    hass, thermostat, setup_integration, entity_id
+):
+    """Without a configuration the original modes are offered."""
+    thermostat.configs = None
+    await setup_integration()
+    entity = entity_id("climate", "climate_zone_0")
+    attributes = hass.states.get(entity).attributes
+    assert attributes["hvac_modes"] == [
+        "off",
+        "fan_only",
+        "cool",
+        "heat",
+        "dry",
+        "auto",
+    ]
+    await _call(hass, "set_hvac_mode", entity, hvac_mode="heat")
+    assert thermostat.changes[-1]["mode"] == 4
