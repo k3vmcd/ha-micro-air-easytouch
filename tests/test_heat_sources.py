@@ -285,3 +285,33 @@ async def test_choice_while_heat_is_pending_is_sent(hass, thermostat, zone):
     await choice
     assert [change["mode"] for change in thermostat.changes] == [4, 5]
     assert hass.states.get(entity).attributes["preset_mode"] == "Heat Pump"
+
+
+async def test_choice_before_the_next_status_does_not_turn_heat_on(
+    hass, thermostat, zone, monkeypatch
+):
+    """A source chosen right after Cool was sent is only remembered."""
+    entity = await zone(0, 2, 4, 5, now=4)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    data = hass.data[DOMAIN][entry.entry_id]["data"]
+    reading, finish = asyncio.Event(), asyncio.Event()
+    get_zone_status = data.get_zone_status
+
+    async def _slow_status(*args, **kwargs):
+        reading.set()
+        await finish.wait()
+        return await get_zone_status(*args, **kwargs)
+
+    monkeypatch.setattr(data, "get_zone_status", _slow_status)
+    cool = hass.async_create_task(_call(hass, "set_hvac_mode", entity, hvac_mode="cool"))
+    await reading.wait()
+    thermostat.status["Z_sts"]["0"] = zone_status(mode=2)
+    choice = hass.async_create_task(
+        _call(hass, "set_preset_mode", entity, preset_mode="Heat Pump")
+    )
+    await asyncio.sleep(0.01)
+    finish.set()
+    await cool
+    await choice
+    assert [change["mode"] for change in thermostat.changes] == [2]
+    assert hass.states.get(entity).attributes["preset_mode"] == "Heat Pump"

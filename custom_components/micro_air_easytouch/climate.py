@@ -554,7 +554,9 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
             self._pending_hvac_mode = hvac_mode
             self._pending_modes += 1
             try:
-                await self._data.send_command(self.hass, ble_device, message)
+                if await self._data.send_command(self.hass, ble_device, message):
+                    # Known now, before the next status confirms it
+                    self._state = self._state | {"mode_num": mode}
             finally:
                 self._pending_modes -= 1
                 if not self._pending_modes:
