@@ -15,6 +15,7 @@ async def test_faults(hass, thermostat, setup_integration, entity_id, refresh):
     )
     assert hass.states.get(first).state == "off"
     assert hass.states.get(first).attributes["fault"] is None
+    assert hass.states.get(first).name.endswith("Zone 0 fault")
 
     thermostat.status["Z_sts"]["1"] = zone_status(fault=7)
     await refresh(entry)

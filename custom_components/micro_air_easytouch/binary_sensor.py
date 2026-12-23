@@ -71,6 +71,7 @@ class MicroAirEasyTouchFaultSensor(BinarySensorEntity):
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_should_poll = False
+    _attr_translation_key = "zone_fault"
 
     def __init__(
         self,
@@ -82,7 +83,7 @@ class MicroAirEasyTouchFaultSensor(BinarySensorEntity):
         self._data = data
         self._zone = zone
         self._attr_unique_id = f"microaireasytouch_{mac_address}_fault_zone_{zone}"
-        self._attr_name = f"Zone {zone} Fault"
+        self._attr_translation_placeholders = {"zone": str(zone)}
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, f"MicroAirEasyTouch_{mac_address}")},
             name=f"EasyTouch {mac_address}",
