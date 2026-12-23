@@ -363,28 +363,16 @@ class MicroAirEasyTouchClimate(ClimateEntity):
     @property
     def hvac_action(self) -> HVACAction | None:
         """Return the current HVAC action."""
-        current_mode = self._state.get("current_mode")
         if self.hvac_mode == HVACMode.OFF:
             return HVACAction.OFF
-        elif current_mode == "fan":
-            return HVACAction.FAN
-        elif current_mode in ["cool", "cool_on"]:
-            return HVACAction.COOLING
-        elif current_mode in ["heat", "heat_on"]:
+        if self._state.get("heating"):
             return HVACAction.HEATING
-        elif current_mode == "dry":
-            return HVACAction.DRYING
-        elif current_mode == "auto":
-            # In auto mode, determine action based on temperature
-            current_temp = self.current_temperature
-            low = self.target_temperature_low
-            high = self.target_temperature_high
-            if current_temp is not None and low is not None and high is not None:
-                if current_temp < low:
-                    return HVACAction.HEATING
-                elif current_temp > high:
-                    return HVACAction.COOLING
-            return HVACAction.IDLE
+        if self._state.get("cooling"):
+            if self.hvac_mode == HVACMode.DRY:
+                return HVACAction.DRYING
+            return HVACAction.COOLING
+        if self.hvac_mode == HVACMode.FAN_ONLY and self._state.get("fan_mode_num"):
+            return HVACAction.FAN
         return HVACAction.IDLE
 
     @property
