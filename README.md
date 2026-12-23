@@ -11,7 +11,8 @@ This integration exposes your EasyTouch thermostat as a native Home Assistant cl
 ## Features
 
 Core:
-- Climate entity per zone (temperature, HVAC mode, fan mode, setpoints)
+- Climate entity per zone (temperature, HVAC mode, fan mode, setpoints), with the HVAC modes that zone supports
+- Heat source presets (Furnace, Heat Pump, Heat Strip, and others) for zones with more than one, used by both Heat and Auto. An Aqua-Hot is listed as Furnace or Heat
 - Automatic multi-zone detection, single-zone and multi-zone units are both supported
 - Zones turn off independently, and a system powered off at the thermostat shows as off in Home Assistant
 - Ambient temperature sensor from the faceplate
