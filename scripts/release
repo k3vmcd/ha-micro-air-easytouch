@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Tag a version and draft its release. The "Prepare a release" workflow runs this.
+#
+#   scripts/release            the next release, such as 0.4.0 after 0.3.0
+#   scripts/release beta       a pre-release of it: 0.4.0b1, then 0.4.0b2
+#   scripts/release 0.4.1      this version
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+version=${1:-next}
+if [[ $version == next || $version == beta ]]; then
+  releases=$(gh api "repos/{owner}/{repo}/releases?per_page=100")
+  draft=$(jq -r '[.[] | select(.draft) | .tag_name] | first // ""' <<<"$releases")
+  if [ -n "$draft" ]; then
+    echo "$draft is still a draft. Publish or delete it first." >&2
+    exit 1
+  fi
+  # A release raises the middle number. Published pre-releases count up.
+  version=$(jq -r --arg kind "$version" '
+    [.[].tag_name] as $tags
+    | [$tags[] | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))
+       | ltrimstr("v") | split(".") | map(tonumber)]
+    | max | "\(.[0]).\(.[1] + 1).0" as $next
+    | [$tags[] | select(startswith("v\($next)b")) | ltrimstr("v\($next)b") | tonumber]
+    | if $kind == "beta" then "\($next)b\((max // 0) + 1)" else $next end
+  ' <<<"$releases")
+fi
+if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(b[0-9]+)?$ ]]; then
+  echo "\"$version\" is not a version like 0.4.0 or 0.4.0b1" >&2
+  exit 2
+fi
+echo "Preparing $version"
+tag="v$version"
+if gh release view "$tag" >/dev/null 2>&1; then
+  echo "$tag already has a release or a draft. Choose the next version." >&2
+  exit 1
+fi
+
+manifest=custom_components/micro_air_easytouch/manifest.json
+if [ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
+  # An earlier run stopped between the tag and the draft
+  git fetch --quiet --depth 1 origin "refs/tags/$tag"
+  if ! git show "FETCH_HEAD:$manifest" | grep -q "\"version\": \"$version\""; then
+    echo "$tag exists, but its manifest has another version." >&2
+    exit 1
+  fi
+else
+  sed -i "s/\"version\": \"0.0.0\"/\"version\": \"$version\"/" "$manifest"
+  grep -q "\"version\": \"$version\"" "$manifest"
+
+  git -c user.name="github-actions[bot]" \
+    -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+    commit --quiet --message "Release $version" "$manifest"
+  git tag "$tag"
+  git push --quiet origin "refs/tags/$tag"
+fi
+
+options=(--draft --verify-tag --title "$tag" --generate-notes)
+if [[ $version == *b* ]]; then
+  options+=(--prerelease)
+fi
+gh release create "$tag" "${options[@]}"
