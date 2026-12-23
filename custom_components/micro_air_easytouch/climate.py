@@ -216,7 +216,9 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
         self._state = {}
         # The heat source to use the next time the zone is set to heat or auto
         self._heat_source: str | None = None
-        self._heat_sources_sending = 0
+        # The newest mode on its way to the thermostat, and how many are
+        self._pending_hvac_mode: HVACMode | None = None
+        self._pending_modes = 0
         # Availability is tracked separately from _state so a transient poll
         # failure (missed advertisement, GATT timeout) surfaces as
         # "unavailable" rather than collapsing the entity to hvac_mode=off /
@@ -422,8 +424,8 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
 
     def _remember_heat_source(self) -> None:
         """Keep the heat source, because other modes do not report it."""
-        if self._heat_sources_sending:
-            # This status was read before the new choice reached the thermostat
+        if self._pending_modes:
+            # This status can be older than what is being sent
             return
         source = MODE_TO_HEAT_SOURCE.get(self._state.get("mode_num"))
         if source:
@@ -549,11 +551,18 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
                     "mode": mode,
                 },
             }
-            await self._data.send_command(self.hass, ble_device, message)
+            self._pending_hvac_mode = hvac_mode
+            self._pending_modes += 1
+            try:
+                await self._data.send_command(self.hass, ble_device, message)
+            finally:
+                self._pending_modes -= 1
+                if not self._pending_modes:
+                    self._pending_hvac_mode = None
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Choose the heat source, and switch to it if the zone uses one now."""
-        hvac_mode = self.hvac_mode
+        hvac_mode = self._pending_hvac_mode or self.hvac_mode
         if hvac_mode in (HVACMode.HEAT, HVACMode.AUTO):
             mode = HEAT_SOURCES[preset_mode][0 if hvac_mode == HVACMode.HEAT else 1]
             if mode not in (self._available_modes or ()):
@@ -561,11 +570,7 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
                     f"{preset_mode} is not available in {hvac_mode} mode"
                 )
             self._heat_source = preset_mode
-            self._heat_sources_sending += 1
-            try:
-                await self.async_set_hvac_mode(hvac_mode)
-            finally:
-                self._heat_sources_sending -= 1
+            await self.async_set_hvac_mode(hvac_mode)
         else:
             self._heat_source = preset_mode
         self.async_write_ha_state()

@@ -264,3 +264,24 @@ async def test_poll_between_two_choices_keeps_the_last(hass, thermostat, zone, m
     finish[1].set()
     await second
     assert hass.states.get(entity).attributes["preset_mode"] == "Heat Pump"
+
+
+async def test_choice_while_heat_is_pending_is_sent(hass, thermostat, zone):
+    """A source chosen before a Heat request is delivered still reaches the zone."""
+    entity = await zone(0, 2, 4, 5, now=2)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    data = hass.data[DOMAIN][entry.entry_id]["data"]
+    async with data.lock:
+        heat = hass.async_create_task(
+            _call(hass, "set_hvac_mode", entity, hvac_mode="heat")
+        )
+        await asyncio.sleep(0.01)
+        choice = hass.async_create_task(
+            _call(hass, "set_preset_mode", entity, preset_mode="Heat Pump")
+        )
+        await asyncio.sleep(0.01)
+        thermostat.status["Z_sts"]["0"] = zone_status(mode=5)
+    await heat
+    await choice
+    assert [change["mode"] for change in thermostat.changes] == [4, 5]
+    assert hass.states.get(entity).attributes["preset_mode"] == "Heat Pump"
