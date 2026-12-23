@@ -1,0 +1,42 @@
+# Prepares a release as a draft, for the maintainer to check and publish.
+#
+# The version is written only into the tagged commit, because main accepts
+# changes through pull requests only. main itself always says 0.0.0.
+name: Prepare a release
+
+on:
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: The version is chosen for you
+        type: choice
+        options: [release, pre-release for testing]
+        default: release
+      version:
+        description: Only to choose the version yourself, such as 0.4.1
+        required: false
+
+permissions:
+  contents: read
+
+concurrency: release
+
+jobs:
+  checks:
+    name: Checks
+    uses: ./.github/workflows/checks.yaml
+
+  draft:
+    name: Draft the release
+    needs: checks
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version || (inputs.kind == 'release' && 'next' || 'beta') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: scripts/release "$VERSION"
