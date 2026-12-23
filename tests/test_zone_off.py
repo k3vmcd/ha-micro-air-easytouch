@@ -131,6 +131,17 @@ async def test_partial_status_does_not_look_like_a_single_zone(
     assert thermostat.changes == [{"zone": 1, "mode": 0}]
 
 
+async def test_incomplete_zone_in_the_first_status(
+    hass, thermostat, setup_integration, entity_id
+):
+    """A zone that is listed counts, even before it has a usable reading."""
+    thermostat.status["Z_sts"]["1"] = [70]
+    await setup_integration()
+    zone = entity_id("climate", "climate")
+    await _call(hass, "set_hvac_mode", zone, hvac_mode="off")
+    assert thermostat.changes == [{"zone": 0, "mode": 0}]
+
+
 async def test_fan_while_system_power_is_off(
     hass, thermostat, setup_integration, entity_id
 ):

@@ -602,7 +602,12 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                         # Only accept payloads that contain usable zone data so
                         # a transient bad read never wipes the last known state.
                         if decrypted and any(decrypted.get("zones", {}).values()):
-                            self.known_zones.update(decrypted["available_zones"])
+                            # Every listed zone, also one without a usable reading
+                            self.known_zones.update(
+                                int(zone)
+                                for zone in decrypted["ALL"]["Z_sts"]
+                                if zone.isdigit()
+                            )
                             self.current_state = decrypted
                             self._last_status_time = time.monotonic()
                             self.available = True
