@@ -145,7 +145,7 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         # Whether the last attempt to read the status succeeded
         self.available = False
         self.current_state: dict = {}
-        self._last_status_time: float = 0.0
+        self._last_status_time: float = float("-inf")
         # What each zone's equipment supports, see fetch_zone_configs()
         self.zone_configs: dict[int, dict] = {}
         self._zone_config_attempts = 0
@@ -713,7 +713,7 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         if result and command.get("Type") == "Change":
             # State-changing commands invalidate the cached device state so
             # the next poll always fetches fresh data.
-            self._last_status_time = 0.0
+            self._last_status_time = float("-inf")
         return result
 
     async def _send_command_locked(

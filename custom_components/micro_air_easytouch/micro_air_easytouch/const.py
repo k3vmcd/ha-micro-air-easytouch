@@ -23,7 +23,26 @@ HA_MODE_TO_EASY_MODE = {
     HVACMode.DRY: 6,
     HVACMode.AUTO: 11,
 }
-EASY_MODE_TO_HA_MODE = {v: k for k, v in HA_MODE_TO_EASY_MODE.items()}
+
+# Thermostat modes for each heat source: heating only, and automatic changeover
+# between cooling and that source. Listed in the order they are preferred when
+# no source has been chosen.
+HEAT_SOURCES = {
+    "Furnace": (4, 11),
+    "Heat Pump": (5, 10),
+    "Heat Strip": (7, 9),
+    "Heat": (3, 8),
+    "Electric": (12, None),
+    "Gas": (13, None),
+}
+MODE_TO_HEAT_SOURCE = {
+    mode: source for source, modes in HEAT_SOURCES.items() for mode in modes if mode
+}
+EASY_MODE_TO_HA_MODE = {
+    **{v: k for k, v in HA_MODE_TO_EASY_MODE.items()},
+    **{heat: HVACMode.HEAT for heat, _ in HEAT_SOURCES.values()},
+    **{auto: HVACMode.AUTO for _, auto in HEAT_SOURCES.values() if auto},
+}
 
 # Fan mode mappings (general and mode-specific)
 FAN_MODES_FULL = {
