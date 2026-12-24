@@ -115,3 +115,13 @@ $RECYCLE.BIN/
 __pycache__/
 *.py[cod]
 *$py.class
+
+# Manufacturer app: the APK, its bundle formats, and decompiled copies of them
+*.apk*
+*.xapk*
+*.aab
+*.dex
+*.smali
+*apkcombo*
+*apkpure*
+EasyTouch[ _-]RV[ _-][0-9]*
