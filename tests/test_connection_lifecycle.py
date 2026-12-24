@@ -89,7 +89,9 @@ async def test_setup_is_tried_again(
     assert entry.state is ConfigEntryState.SETUP_RETRY
     assert radio.take_log() == ["connect failed"] * attempts
     assert hass.states.async_all("climate") == []
+    assert "did not answer" in entry.reason
     assert "Failed to set up" not in caplog.text
+    assert "Unexpected error" not in caplog.text
 
     await later(hass, minutes=1)
     assert entry.state is ConfigEntryState.LOADED

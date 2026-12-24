@@ -249,6 +249,7 @@ class MicroAirEasyTouchEnergySensor(MicroAirEasyTouchEstimateSensor, RestoreSens
     _attr_native_value: float = 0.0
     _last_reading: tuple[float, float | None] | None = None
     _counted_watts: dict[str, Any] | None = None
+    _counted_status: dict[str, Any] | None = None
 
     @property
     def available(self) -> bool:
@@ -262,6 +263,7 @@ class MicroAirEasyTouchEnergySensor(MicroAirEasyTouchEstimateSensor, RestoreSens
             self._attr_native_value = float(last.native_value)
         await super().async_added_to_hass()
         self._counted_watts = self._watts
+        self._counted_status = self._data.current_state
         self._count()
 
     @callback
@@ -286,8 +288,16 @@ class MicroAirEasyTouchEnergySensor(MicroAirEasyTouchEstimateSensor, RestoreSens
 
     @callback
     def _handle_coordinator_update(self) -> None:
-        """Count each new reading."""
-        self._count()
+        """Count each new reading, and each change that a command made to it.
+
+        The coordinator also reports the end of an update, and a status that was
+        reused. Neither is a new reading.
+        """
+        status = self._data.current_state
+        last_power = self._last_reading[1] if self._last_reading else None
+        if status is not self._counted_status or self._power != last_power:
+            self._counted_status = status
+            self._count()
         self.async_write_ha_state()
 
     async def _handle_options_update(

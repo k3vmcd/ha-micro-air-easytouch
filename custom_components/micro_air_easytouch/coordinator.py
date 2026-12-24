@@ -17,7 +17,6 @@ from homeassistant.helpers.update_coordinator import (
     UpdateFailed,
 )
 
-from .const import DOMAIN
 from .micro_air_easytouch.parser import (
     MAX_CONNECT_ATTEMPTS,
     MicroAirEasyTouchBluetoothDeviceData,
@@ -87,7 +86,10 @@ class MicroAirEasyTouchCoordinator(DataUpdateCoordinator[dict]):
         ble_device = async_ble_device_from_address(self.hass, self.address)
         if not ble_device:
             self.thermostat.mark_unavailable()
-            raise self._failed("not_in_range")
+            # The oldest supported version can't translate the text of UpdateFailed
+            raise UpdateFailed(
+                f"Home Assistant can't reach the thermostat {self.address} over Bluetooth"
+            )
         status = None
         with suppress(TimeoutError):
             async with asyncio.timeout(self._timeout):
@@ -95,20 +97,15 @@ class MicroAirEasyTouchCoordinator(DataUpdateCoordinator[dict]):
                     self.hass, ble_device, zone, max_age=STATE_MAX_AGE_SECONDS
                 )
         if not status:
-            raise self._failed("no_status")
+            raise UpdateFailed(
+                f"The thermostat {self.address} did not answer. "
+                "Close the EasyTouch app on every phone"
+            )
         # The thermostat works without these, so they can be read again later
         with suppress(TimeoutError):
             async with asyncio.timeout(self._timeout):
                 await self.thermostat.fetch_zone_configs(self.hass, ble_device)
         return status
-
-    def _failed(self, translation_key: str) -> UpdateFailed:
-        """Return an error that names this thermostat."""
-        return UpdateFailed(
-            translation_domain=DOMAIN,
-            translation_key=translation_key,
-            translation_placeholders={"address": self.address},
-        )
 
     async def async_shutdown(self) -> None:
         """Stop reading, and let go of the thermostat's only connection.

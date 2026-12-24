@@ -285,6 +285,24 @@ async def test_energy(
     assert total() == pytest.approx(expected + 1.4 / 60)
 
 
+async def test_reused_status_is_not_a_reading(
+    hass, thermostat, setup_integration, entity_id, enter_watts, refresh, clock
+):
+    """The end of an update doesn't split the time between two readings."""
+    thermostat.status["Z_sts"] = {"0": IDLE}
+    entry = await setup_integration()
+    await enter_watts(entry, WATTS)
+    energy = entity_id("sensor", "estimated_energy_zone_0")
+    await refresh(entry)
+    clock.return_value += 30
+    entry.runtime_data.async_update_listeners()
+    clock.return_value += 30
+    thermostat.status["Z_sts"]["0"] = COOLING
+    await refresh(entry)
+    # Half of the 1.4 kW, for the whole minute
+    assert float(hass.states.get(energy).state) == pytest.approx(0.7 / 60)
+
+
 async def test_energy_continues_after_a_restart(
     hass, thermostat, setup_integration, entity_id, enter_watts, refresh, clock
 ):

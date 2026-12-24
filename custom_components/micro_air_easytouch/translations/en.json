@@ -132,9 +132,6 @@
     "not_in_range": {
       "message": "Home Assistant can't reach the thermostat {address} over Bluetooth."
     },
-    "no_status": {
-      "message": "The thermostat {address} did not answer. Close the EasyTouch app on every phone."
-    },
     "command_failed": {
       "message": "The thermostat {address} did not accept the command. Close the EasyTouch app on every phone and try again."
     },
