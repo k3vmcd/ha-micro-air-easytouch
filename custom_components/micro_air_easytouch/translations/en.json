@@ -45,19 +45,26 @@
       },
       "power": {
         "title": "Watts for zone {zone}",
-        "description": "Check the values and select **Submit**. For a listed model, cooling is a published rating, and the fan is estimated from rated amps.\n\nTo be more exact, enter how much your RV's total power rises when each one starts. Leave empty what you don't have. If you measured yours, [share the values]({share_url}) so that other owners can choose them.",
+        "description": "Check the values and select **Submit**. For a listed model, cooling with the fan on high is a published rating, and the others are estimated from the fan's rated amps.\n\nTo be more exact, enter how much your RV's total power rises in each case. Leave empty what you don't have. If you measured yours, [share the values]({share_url}) so that other owners can choose them.",
         "data": {
-          "cooling": "Cooling, with the fan on high",
-          "heat_pump": "Heat pump, with the fan on high",
-          "electric_heat": "Electric heat, with the fan on high",
+          "cooling": "Cooling, fan on high",
+          "cooling_low": "Cooling, fan on low",
+          "heat_pump": "Heat pump, fan on high",
+          "heat_pump_low": "Heat pump, fan on low",
+          "electric_heat": "Electric heat, fan on high",
+          "electric_heat_low": "Electric heat, fan on low",
           "furnace": "Furnace or Aqua-Hot",
-          "fan_low": "Fan alone, on low",
-          "fan_high": "Fan alone, on high"
+          "fan_high": "Fan alone, on high",
+          "fan_low": "Fan alone, on low"
         },
         "data_description": {
-          "cooling": "On a lower speed, the difference between the fan values is taken off.",
+          "cooling": "The compressor and the fan together.",
+          "cooling_low": "The compressor and the fan together. If empty, it is worked out from the other values.",
+          "heat_pump_low": "If empty, it is worked out from the other values.",
+          "electric_heat_low": "If empty, it is worked out from the other values.",
           "furnace": "Only the electricity, such as the blower and pumps. Gas and diesel are not counted.",
-          "fan_high": "Also used for a fan with one speed."
+          "fan_high": "While nothing heats or cools. Also used for a fan with one speed.",
+          "fan_low": "While nothing heats or cools."
         }
       }
     },

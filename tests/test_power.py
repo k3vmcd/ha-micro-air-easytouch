@@ -13,6 +13,7 @@ from custom_components.micro_air_easytouch.diagnostics import (
     async_get_config_entry_diagnostics,
 )
 from custom_components.micro_air_easytouch.power import estimate_power
+from custom_components.micro_air_easytouch.power import estimate_power
 from custom_components.micro_air_easytouch.profiles import PROFILES
 from homeassistant.core import State
 from homeassistant.data_entry_flow import FlowResultType
@@ -134,6 +135,25 @@ async def test_power(
         assert state.state == "unknown"
     else:
         assert float(state.state) == expected
+
+
+@pytest.mark.parametrize(
+    ("fan", "watts", "expected"),
+    [
+        # The entered value for low is used instead of the fan's difference
+        (1, {"cooling": 1400, "cooling_low": 1250, "fan_low": 1, "fan_high": 2}, 1250),
+        (2, {"cooling": 1400, "cooling_low": 1250}, 1400),
+        (2, {"cooling_low": 1250}, None),
+        (1, {"cooling": 1400}, 1400),
+        # The second of three speeds
+        (0x42, {"cooling": 1400, "cooling_low": 1200}, 1300),
+    ],
+)
+def test_cooling_on_low(fan, watts, expected):
+    """Cooling has its own watts for the fan on low."""
+    zone = {"mode_num": 2, "cooling": True, "cool_fan_mode_num": fan}
+    fans = [0, 0, 3] if fan == 0x42 else None
+    assert estimate_power(zone, True, fans, watts) == expected
 
 
 async def test_system_power_off(
@@ -347,6 +367,7 @@ async def test_form(hass, thermostat, setup_integration, enter_watts):
     result = await open_form(hass, entry, "0", "other")
     assert suggested(result) == {
         "cooling": 1400,
+        "cooling_low": None,
         "furnace": 90,
         "fan_low": None,
         "fan_high": None,
@@ -380,7 +401,12 @@ async def test_profile_fills_in_the_watts(hass, setup_integration, entity_id):
     model = "coleman_mach_15_powersaver"
     result = await open_form(hass, entry, "0", model)
     values = {k: v for k, v in suggested(result).items() if v is not None}
-    assert values == {"cooling": 1341, "fan_low": 250, "fan_high": 330}
+    assert values == {
+        "cooling": 1341,
+        "cooling_low": 1261,
+        "fan_low": 250,
+        "fan_high": 330,
+    }
     await hass.config_entries.options.async_configure(
         result["flow_id"], values | {"cooling": 1300, "furnace": 90}
     )
@@ -421,11 +447,12 @@ async def test_watts_from_the_first_test_release(hass, setup_integration):
 def test_profiles_are_complete(profile):
     """Every profile has plausible watts, a source, and a row in the README."""
     watts = profile.watts
-    assert 0 < watts["fan_low"] < watts["fan_high"] < watts["cooling"] < 3000
+    assert 0 < watts["fan_low"] < watts["fan_high"] < watts["cooling_low"]
+    assert watts["cooling_low"] < watts["cooling"] < 3000
     assert profile.source.startswith("https://")
     row = (
-        f"| {profile.name} | {watts['cooling']} W "
-        f"| {watts['fan_low']} W and {watts['fan_high']} W |"
+        f"| {profile.name} | {watts['cooling']} W | {watts['cooling_low']} W "
+        f"| {watts['fan_high']} W | {watts['fan_low']} W |"
     )
     assert row in (ROOT / "README.md").read_text(encoding="utf-8")
 

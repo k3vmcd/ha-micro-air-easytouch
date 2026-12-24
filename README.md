@@ -106,20 +106,20 @@ The thermostat doesn't measure electricity. It only reports what is running, so 
 3. Add the watts of your furnace or Aqua-Hot if you have one, and select **Submit**.
 4. In **Settings > Dashboards > Energy**, add **Zone 0 estimated energy** (or your zone) under the individual devices. Its use then leaves **Untracked consumption**.
 
-| Listed model | Cooling, fan on high | Fan alone, low and high |
-|---|---|---|
-| Coleman-Mach 15 PowerSaver, 15,000 BTU (38209, 48209) | 1341 W | 250 W and 330 W |
-| Coleman-Mach 15, 15,000 BTU (48204) | 1690 W | 310 W and 390 W |
-| Coleman-Mach 3 PowerSaver, 13,500 BTU (48208) | 1190 W | 250 W and 330 W |
-| Coleman-Mach 3 Plus, 13,500 BTU (48203) | 1650 W | 310 W and 390 W |
-| Coleman-Mach 1 PowerSaver, 11,000 BTU (48207) | 1080 W | 250 W and 330 W |
+| Listed model | Cooling, fan on high | Cooling, fan on low | Fan alone, on high | Fan alone, on low |
+|---|---|---|---|---|
+| Coleman-Mach 15 PowerSaver, 15,000 BTU (38209, 48209) | 1341 W | 1261 W | 330 W | 250 W |
+| Coleman-Mach 15, 15,000 BTU (48204) | 1690 W | 1610 W | 390 W | 310 W |
+| Coleman-Mach 3 PowerSaver, 13,500 BTU (48208) | 1190 W | 1110 W | 330 W | 250 W |
+| Coleman-Mach 3 Plus, 13,500 BTU (48203) | 1650 W | 1570 W | 390 W | 310 W |
+| Coleman-Mach 1 PowerSaver, 11,000 BTU (48207) | 1080 W | 1000 W | 330 W | 250 W |
 
-Cooling is the published rating at 95 °F outdoors. Coleman-Mach publishes no watts for the fan alone, so those are estimated from the rated amps in its Mach 15, Mach 3 Plus, and Mach 15 PowerSaver data sheets. The other two PowerSaver models are assumed to have the same fan as the Mach 15 PowerSaver. [profiles.py](custom_components/micro_air_easytouch/profiles.py) names every source.
+Cooling with the fan on high is the published rating at 95 °F outdoors. On low, the difference between the two fan values is taken off. Coleman-Mach publishes no watts for the fan alone, so those are estimated from the rated amps in its Mach 15, Mach 3 Plus, and Mach 15 PowerSaver data sheets. The other two PowerSaver models are assumed to have the same fan as the Mach 15 PowerSaver. [profiles.py](custom_components/micro_air_easytouch/profiles.py) names every source.
 
-**Your own values are better.** Enter how much your RV's total power rises when the fan starts, and when it cools with the fan on high. Then [share them](https://github.com/k3vmcd/ha-micro-air-easytouch/issues/new?template=4_power_profile.yml), so that other owners can choose your model. The link on the watts page fills in the values you saved.
+**Your own values are better.** Enter how much your RV's total power rises for the fan alone and for cooling, each with the fan on high and on low. Then [share them](https://github.com/k3vmcd/ha-micro-air-easytouch/issues/new?template=4_power_profile.yml), so that other owners can choose your model. The link on the watts page fills in the values you saved.
 
 How the fan counts:
-- While cooling, or heating with a heat pump or heat strip, a fan on low takes the difference between the two fan values off the total.
+- Cooling, a heat pump, and a heat strip each have a value with the fan on high and one with it on low. If you leave the low one empty, the difference between the two fan values is taken off the high one. Speeds in between are worked out from both.
 - A fan that keeps running between cycles counts as the fan alone. A cycled or automatic fan counts as off between cycles.
 - The thermostat doesn't report the speed of an automatic fan, or of the fan while drying, so those count as high.
 

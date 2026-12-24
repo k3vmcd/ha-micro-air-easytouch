@@ -11,11 +11,14 @@ from typing import Any
 
 from .const import (
     CONF_COOLING,
+    CONF_COOLING_LOW,
     CONF_ELECTRIC_HEAT,
+    CONF_ELECTRIC_HEAT_LOW,
     CONF_FAN_HIGH,
     CONF_FAN_LOW,
     CONF_FURNACE,
     CONF_HEAT_PUMP,
+    CONF_HEAT_PUMP_LOW,
 )
 from .micro_air_easytouch.const import (
     EASY_MODE_TO_HA_MODE,
@@ -42,6 +45,12 @@ HEAT_SOURCE_LOADS = {
     "Heat Strip": CONF_ELECTRIC_HEAT,
     "Electric": CONF_ELECTRIC_HEAT,
 }
+# The same load with the fan on low. A furnace has its own blower.
+LOW_FAN_LOADS = {
+    CONF_COOLING: CONF_COOLING_LOW,
+    CONF_HEAT_PUMP: CONF_HEAT_PUMP_LOW,
+    CONF_ELECTRIC_HEAT: CONF_ELECTRIC_HEAT_LOW,
+}
 
 
 def possible_loads(modes: set[int] | None) -> list[str]:
@@ -57,15 +66,19 @@ def possible_loads(modes: set[int] | None) -> list[str]:
             for mode, source in MODE_TO_HEAT_SOURCE.items()
             if mode in modes
         }
+    loads |= {low for load, low in LOW_FAN_LOADS.items() if load in loads}
     return [
         load
         for load in (
             CONF_COOLING,
+            CONF_COOLING_LOW,
             CONF_HEAT_PUMP,
+            CONF_HEAT_PUMP_LOW,
             CONF_ELECTRIC_HEAT,
+            CONF_ELECTRIC_HEAT_LOW,
             CONF_FURNACE,
-            CONF_FAN_LOW,
             CONF_FAN_HIGH,
+            CONF_FAN_LOW,
         )
         if load in loads
     ]
@@ -95,11 +108,9 @@ def estimate_power(
         return _fan_alone(zone, mode, fans, watts)
     else:
         return None
-    total = watts.get(load)
-    if total is None or load == CONF_FURNACE:
-        # A furnace has its own blower
-        return total
-    return max(0.0, total - _slower_fan_saving(zone, mode, fans, watts))
+    if load not in LOW_FAN_LOADS:
+        return watts.get(load)
+    return _with_fan(load, zone, mode, fans, watts)
 
 
 def _fan(
@@ -111,11 +122,10 @@ def _fan(
     return setting, config, config & SPEED_MASK or 2
 
 
-def _speed_power(
-    speed: int, top_speed: int, watts: Mapping[str, float]
+def _at_speed(
+    speed: int, top_speed: int, low: float | None, high: float | None
 ) -> float | None:
-    """Return the watts of the fan at a speed."""
-    low, high = watts.get(CONF_FAN_LOW), watts.get(CONF_FAN_HIGH)
+    """Return the watts at a fan speed, from those on low and on high."""
     if speed >= top_speed:
         return high
     if speed == 1:
@@ -125,23 +135,28 @@ def _speed_power(
     return low + (high - low) * (speed - 1) / (top_speed - 1)
 
 
-def _slower_fan_saving(
+def _with_fan(
+    load: str,
     zone: Mapping[str, Any],
     mode: int,
     fans: list[int | None] | None,
     watts: Mapping[str, float],
-) -> float:
-    """Return how much less than on high the fan uses while heating or cooling.
+) -> float | None:
+    """Return the watts of cooling or electric heating, with its fan.
 
     An automatic speed is not reported, and neither is the speed while drying,
     so both count as high.
     """
+    high, low = watts.get(load), watts.get(LOW_FAN_LOADS[load])
+    if low is None and high is not None:
+        # Not entered, so take off what the fan alone uses less on low
+        fan_high, fan_low = watts.get(CONF_FAN_HIGH), watts.get(CONF_FAN_LOW)
+        slower = fan_high is not None and fan_low is not None
+        low = max(0.0, high - (fan_high - fan_low)) if slower else high
     setting, _, top_speed = _fan(zone, mode, fans)
     if setting is None or setting & FAN_AUTO or not setting & SPEED_MASK:
-        return 0.0
-    power = _speed_power(setting & SPEED_MASK, top_speed, watts)
-    high = watts.get(CONF_FAN_HIGH)
-    return 0.0 if power is None or high is None else high - power
+        return high
+    return _at_speed(setting & SPEED_MASK, top_speed, low, high)
 
 
 def _fan_alone(
@@ -163,4 +178,8 @@ def _fan_alone(
     elif setting & (FAN_CYCLED | FAN_AUTO) or config & CONFIG_FIXED:
         # This fan only runs together with heating or cooling
         return 0.0
-    return _speed_power(speed, top_speed, watts) if speed else 0.0
+    if not speed:
+        return 0.0
+    return _at_speed(
+        speed, top_speed, watts.get(CONF_FAN_LOW), watts.get(CONF_FAN_HIGH)
+    )

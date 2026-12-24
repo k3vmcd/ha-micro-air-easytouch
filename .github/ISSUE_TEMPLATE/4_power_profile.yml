@@ -30,7 +30,6 @@ body:
     id: cooling_low
     attributes:
       label: Cooling with the fan on low (watts)
-      description: Helps to check how much the fan speed changes.
   - type: input
     id: fan_high
     attributes:
@@ -44,9 +43,17 @@ body:
     attributes:
       label: Heat pump with the fan on high (watts)
   - type: input
+    id: heat_pump_low
+    attributes:
+      label: Heat pump with the fan on low (watts)
+  - type: input
     id: electric_heat
     attributes:
       label: Electric heat strip with the fan on high (watts)
+  - type: input
+    id: electric_heat_low
+    attributes:
+      label: Electric heat strip with the fan on low (watts)
   - type: dropdown
     id: method
     attributes:
