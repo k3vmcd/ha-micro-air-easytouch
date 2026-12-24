@@ -2,13 +2,16 @@
 #
 # The version is written only into the tagged commit, because main accepts
 # changes through pull requests only. main itself always says 0.0.0.
+#
+# A pre-release can come from any branch that has this version of the workflow.
+# scripts/release refuses a full release from anywhere but main.
 name: Prepare a release
 
 on:
   workflow_dispatch:
     inputs:
       kind:
-        description: The version is chosen for you
+        description: The version is chosen for you. A branch other than main needs the pre-release
         type: choice
         options: [release, pre-release for testing]
         default: release
@@ -29,7 +32,6 @@ jobs:
   draft:
     name: Draft the release
     needs: checks
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

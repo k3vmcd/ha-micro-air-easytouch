@@ -27,6 +27,7 @@ from typing import Any
 from unittest.mock import patch
 from uuid import UUID
 
+import bleak_retry_connector
 import custom_components
 import habluetooth
 import pytest
@@ -94,10 +95,12 @@ class Radio:
         self.zones: dict[str, list[int]] = {}
         # Set to False to act like firmware that does not know "Get Config"
         self.knows_config = True
+        self.config: dict[str, Any] = {}
         self.last_command: dict[str, Any] = {}
         self.log: list[Any] = []
         self.mistakes: list[str] = []
         self.failures: list[str] = []
+        self.connect_error = "connect failed"
         self.connection: RadioClient | None = None
 
     def take_log(self) -> list[Any]:
@@ -143,7 +146,7 @@ class RadioClient:
     async def connect(self, *_args: Any, **_kwargs: Any) -> bool:
         """Connect, and find the characteristics."""
         if self.radio.fails("connect"):
-            raise BleakError("connect failed")
+            raise BleakError(self.radio.connect_error)
         self.radio.log.append("connect again" if self.radio.connection else "connect")
         self.radio.connection = self
         self.is_connected = True
@@ -190,7 +193,7 @@ class RadioClient:
         self.radio.log.append("read")
         last = self.radio.last_command
         if last["Type"] == "Get Config" and self.radio.knows_config:
-            config = {"Zone": last["Zone"]}
+            config = {"Zone": last["Zone"]} | self.radio.config
             return bytearray(
                 json.dumps({"Type": "Response", "RT": "Config", "CFG": config}).encode()
             )
@@ -201,6 +204,7 @@ class RadioClient:
                     "RT": "Status",
                     "SN": "350000000000",
                     "PRM": [0, 11, 255, 75],
+                    "hA": 1,
                     "Z_sts": self.radio.zones,
                 }
             ).encode()
@@ -370,9 +374,9 @@ OFF, FAN, COOL, HEAT, DRY, AUTO = 0, 1, 2, 4, 6, 11
         (COOL, "set_fan_mode", {"fan_mode": "low"}, {"coolFan": 1}),
         (COOL, "set_fan_mode", {"fan_mode": "high"}, {"coolFan": 2}),
         (COOL, "set_fan_mode", {"fan_mode": "auto"}, {"coolFan": 128}),
-        (HEAT, "set_fan_mode", {"fan_mode": "low"}, {"heatFan": 1}),
+        (HEAT, "set_fan_mode", {"fan_mode": "low"}, {"gasFan": 1}),
+        (5, "set_fan_mode", {"fan_mode": "low"}, {"eleFan": 1}),
         (AUTO, "set_fan_mode", {"fan_mode": "auto"}, {"autoFan": 128}),
-        (DRY, "set_fan_mode", {"fan_mode": "low"}, {}),
     ],
 )
 async def test_climate_commands(
@@ -385,6 +389,51 @@ async def test_climate_commands(
     await climate(hass, action, **values)
     assert radio.take_log() == [
         change(zone=0, **expected),
+        "disconnect",
+        *status_exchange(),
+    ]
+
+
+async def test_turn_off_and_on(hass, radio, start) -> None:
+    """Both send the same commands as choosing the mode."""
+    await start(zone_status(mode=COOL))
+    radio.take_log()
+
+    await climate(hass, "turn_off")
+    assert radio.take_log() == [
+        change(zone=0, power=0, mode=0),
+        "disconnect",
+        *status_exchange(),
+    ]
+
+    await climate(hass, "turn_on")
+    assert radio.take_log() == [
+        change(zone=0, power=1, mode=2),
+        "disconnect",
+        *status_exchange(),
+    ]
+
+
+async def test_no_fan_setting(hass, radio, start) -> None:
+    """Dry mode has no fan setting. Version 0.3.0 sent a command without one."""
+    await start(zone_status(mode=DRY))
+    radio.take_log()
+
+    with pytest.raises(HomeAssistantError):
+        await climate(hass, "set_fan_mode", fan_mode="low")
+    assert radio.take_log() == []
+
+
+async def test_heat_source(hass, radio, start) -> None:
+    """A preset sends the mode of that heat source, the way every mode is sent."""
+    furnace_and_heat_pump = [OFF, COOL, HEAT, 5, 10, AUTO]
+    radio.config = {"MAV": sum(1 << mode for mode in furnace_and_heat_pump)}
+    await start(zone_status(mode=HEAT))
+    radio.take_log()
+
+    await climate(hass, "set_preset_mode", preset_mode="Heat Pump")
+    assert radio.take_log() == [
+        change(zone=0, power=1, mode=5),
         "disconnect",
         *status_exchange(),
     ]
@@ -450,6 +499,35 @@ async def test_set_location(hass, radio, start, latitude, longitude) -> None:
         command(Type="Get Status", Zone=0, LAT="40.00000", LON="-74.00000", TM=0),
         "disconnect",
     ]
+
+
+@pytest.mark.parametrize(
+    ("switch", "on", "off"),
+    [
+        ("system_power", {"power": 1}, {"power": 0}),
+        (
+            "schedule",
+            {"clockFlags": 2, "Schedule": 1},
+            {"clockFlags": 0, "Schedule": 0},
+        ),
+        ("away_mode", {"hA": 0}, {"hA": 1}),
+    ],
+)
+async def test_switches(
+    hass, radio, start, enable_all_entities, switch, on, off
+) -> None:
+    """A switch writes one command, on the open connection or a new one."""
+    await start(zone_status(), zone_status())
+    radio.take_log()
+
+    (entity_id,) = (
+        entity for entity in hass.states.async_entity_ids("switch") if switch in entity
+    )
+    for action, changes, login in (("turn_off", off, []), ("turn_on", on, LOGIN)):
+        await hass.services.async_call(
+            "switch", action, {"entity_id": entity_id}, blocking=True
+        )
+        assert radio.take_log() == [*login, change(zone=0, **changes), "disconnect"]
 
 
 async def test_reboot(hass, radio, start) -> None:
@@ -518,6 +596,59 @@ async def test_gives_up(hass, radio, start) -> None:
     ]
 
 
+# What bleak-retry-connector makes of an error decides how often it tries again
+CONNECT_ATTEMPTS = [
+    ("connect failed", 7),
+    ("ESP_GATT_CONN_FAIL_ESTABLISH", 9),  # A weak signal, through a proxy
+]
+
+
+@pytest.mark.parametrize(("error", "attempts"), CONNECT_ATTEMPTS)
+async def test_connects_on_last_attempt(
+    hass, radio, start, monkeypatch, error, attempts
+) -> None:
+    """At the edge of range, a command arrives when only the last attempt works."""
+    monkeypatch.setattr(bleak_retry_connector, "calculate_backoff_time", lambda _: 0)
+    await start(zone_status())
+    await radio.connection.disconnect()
+    radio.take_log()
+
+    radio.connect_error = error
+    radio.failures = ["connect"] * (attempts - 1)
+    await climate(hass, "set_hvac_mode", hvac_mode="off")
+    assert radio.take_log() == [
+        *["connect failed"] * (attempts - 1),
+        *LOGIN,
+        change(zone=0, power=0, mode=0),
+        "disconnect",
+        *status_exchange(),
+    ]
+
+
+@pytest.mark.parametrize(("error", "attempts"), CONNECT_ATTEMPTS)
+async def test_stops_connecting(
+    hass, radio, start, monkeypatch, error, attempts
+) -> None:
+    """A thermostat that can't be reached doesn't hold up everything else.
+
+    Version 0.3.0 repeated all the attempts of bleak-retry-connector seven times,
+    which made 28 attempts, or 63 for some errors. Nothing else can use the
+    thermostat meanwhile.
+    """
+    monkeypatch.setattr(bleak_retry_connector, "calculate_backoff_time", lambda _: 0)
+    await start(zone_status())
+    await radio.connection.disconnect()
+    radio.take_log()
+
+    radio.connect_error = error
+    radio.failures = ["connect"] * 100
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    data = entry.runtime_data.thermostat
+    device = bluetooth.async_ble_device_from_address(hass, MAC)
+    assert not await data.send_command(hass, device, {"Type": "Change"})
+    assert radio.take_log() == ["connect failed"] * attempts
+
+
 def test_uses_home_assistants_bluetooth() -> None:
     """The code connects the way Home Assistant documents, with calls that exist.
 
@@ -531,8 +662,8 @@ def test_uses_home_assistants_bluetooth() -> None:
         "bleak.exc": {"BleakDBusError", "BleakError"},
         "bleak_retry_connector": {
             "BleakClientWithServiceCache",
+            # Retries on its own, so the library's retry decorator isn't allowed
             "establish_connection",
-            "retry_bluetooth_connection_error",
         },
         "bluetooth_data_tools": {"short_address"},
         "bluetooth_sensor_state_data": {"BluetoothData"},
@@ -553,10 +684,6 @@ def test_uses_home_assistants_bluetooth() -> None:
         if module.startswith("homeassistant.components.bluetooth"):
             return False
         return package in sys.stdlib_module_names | {"homeassistant", "voluptuous"}
-
-    # In 0.3.0, in a branch for a connection without services. It has no effect
-    # there except to end that attempt. Remove it when that code next changes.
-    known_missing = {"discover_services"}
 
     problems = []
     client_calls = set()
@@ -586,6 +713,7 @@ def test_uses_home_assistants_bluetooth() -> None:
 
     assert problems == []
     assert "write_gatt_char" in client_calls
-    missing = {name for name in client_calls if not hasattr(HaBleakClientWrapper, name)}
-    assert missing <= known_missing
+    assert {
+        name for name in client_calls if not hasattr(HaBleakClientWrapper, name)
+    } == set()
     assert "connect" not in client_calls, "use establish_connection"

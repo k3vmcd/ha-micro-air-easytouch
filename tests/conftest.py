@@ -10,7 +10,7 @@ import json
 from collections.abc import Iterator
 from contextlib import ExitStack
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 import pytest
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
@@ -115,7 +115,7 @@ def thermostat() -> Iterator[FakeThermostat]:
             ("_read_gatt_with_retry", AsyncMock(side_effect=fake.read)),
         ):
             stack.enter_context(patch(f"{PARSER}.{method}", replacement))
-        for name in ("button", "climate", "services", "switch"):
+        for name in ("button", "climate", "coordinator", "services", "switch"):
             try:
                 module = importlib.import_module(f"{PACKAGE}.{name}")
             except ModuleNotFoundError:
@@ -138,7 +138,7 @@ async def setup_integration(hass, thermostat):
     # The integration only needs these to be present, not to find hardware.
     hass.config.components.update({"bluetooth", "bluetooth_adapters"})
 
-    async def _setup() -> MockConfigEntry:
+    async def _setup(ready: bool = True) -> MockConfigEntry:
         entry = MockConfigEntry(
             domain=DOMAIN,
             unique_id=MAC,
@@ -146,11 +146,21 @@ async def setup_integration(hass, thermostat):
         )
         entry.add_to_hass(hass)
         with patch("homeassistant.setup.async_process_deps_reqs", new=AsyncMock()):
-            assert await hass.config_entries.async_setup(entry.entry_id)
+            assert await hass.config_entries.async_setup(entry.entry_id) is ready
             await hass.async_block_till_done()
         return entry
 
     return _setup
+
+
+@pytest.fixture
+def enable_all_entities():
+    """Enable entities that are disabled until someone enables them."""
+    with patch(
+        "homeassistant.helpers.entity.Entity.entity_registry_enabled_default",
+        PropertyMock(return_value=True),
+    ):
+        yield
 
 
 @pytest.fixture
@@ -172,7 +182,7 @@ def refresh(hass):
     """Return a function that polls the thermostat again."""
 
     async def _refresh(entry: MockConfigEntry) -> None:
-        data = hass.data[DOMAIN][entry.entry_id]["data"]
+        data = entry.runtime_data.thermostat
         await data.get_zone_status(hass, MagicMock(address=MAC), 0)
         await hass.async_block_till_done()
 

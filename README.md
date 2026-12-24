@@ -11,24 +11,30 @@ This integration exposes your EasyTouch thermostat as a native Home Assistant cl
 ## Features
 
 Core:
-- Climate entity per zone (temperature, HVAC mode, fan mode, setpoints)
+- Climate entity per zone (temperature, HVAC mode, fan mode, setpoints), with the HVAC modes that zone supports
+- Heat source presets (Furnace, Heat Pump, Heat Strip, and others) for zones with more than one, used by both Heat and Auto. An Aqua-Hot is listed as Furnace or Heat
 - Automatic multi-zone detection, single-zone and multi-zone units are both supported
 - Zones turn off independently, and a system powered off at the thermostat shows as off in Home Assistant
 - Ambient temperature sensor from the faceplate
 - Outdoor temperature sensor, on thermostats that have local weather or an outside sensor
 - HVAC modes: Heat, Cool, Auto, Dry
+- `climate.turn_off` and `climate.turn_on` actions, which return a zone to its last mode
 - Setpoint limits read from the thermostat for each zone, separately for heating and cooling
-- Fan modes: Off, Low, High, Auto (where supported by the current HVAC mode)
+- Fan modes: Off, every speed the zone has, Cycled speeds, and Auto (where supported by the current HVAC mode)
 
 Additional:
 - Fault sensor per zone, with the fault's name in its `fault` attribute (for example "No AC power" or "Freeze detected")
+- Estimated power and energy per zone for the Energy dashboard, once you choose your air conditioner or enter its watts (see [Power and energy](#power-and-energy))
 - Reboot button for the thermostat
+- Switches that are disabled until you enable them on the device page, so nobody turns them on by accident:
+  - System power, which turns every zone off or back on at once, on units with more than one zone
+  - Schedule, which shows whether the thermostat's own schedule is on, and turns it off if it changes settings behind your automations
+  - Away mode, on thermostats whose firmware has home and away settings
 - `set_location` service so the device can display local weather
 - Diagnostics download to attach to a problem report, with your login, serial number, and Bluetooth address left out
 
 Known limitations:
 - Turning a zone on also turns the system on if it was off, so the other zones resume the modes they were last set to
-- Not all fan modes are settable in Home Assistant, "Cycled High" and "Cycled Low" are not available in Home Assistant - this is due to limitations in the Home Assistant Climate entity
 - Whenever the manufacturer mobile app connects to the device via bluetooth, Home Assistant will be temporarily disconnected and does not receive data
 
 ## Tested setups
@@ -52,9 +58,19 @@ If yours works, please [report it](https://github.com/k3vmcd/ha-micro-air-easyto
 
 ## Installation
 
-### Option 1: HACS (recommended)
+### Option 1: Marketplace (Home Assistant 2026.11 or newer)
 
-This repository is not yet in the HACS default store, so it needs to be added as a custom repository:
+This repository is not in the Marketplace catalog yet, so add it from its link:
+
+1. In Home Assistant, go to **Settings > Marketplace**
+2. In the upper-right corner, select **Add from link**. If Home Assistant asks you to connect a GitHub account, follow its steps.
+3. Enter `https://github.com/k3vmcd/ha-micro-air-easytouch` and select **Add**
+4. Open **Micro-Air EasyTouch Thermostat** in the list and select **Install**
+5. If Home Assistant asks for a restart, restart it
+
+### Option 2: HACS (Home Assistant older than 2026.11)
+
+Add this repository to HACS as a custom repository:
 
 1. In Home Assistant, open **HACS**
 2. Click the three-dot menu in the top right corner and choose **Custom repositories**
@@ -64,7 +80,7 @@ This repository is not yet in the HACS default store, so it needs to be added as
 6. Find **Micro-Air EasyTouch Thermostat** in HACS and click **Download**
 7. Restart Home Assistant
 
-### Option 2: Manual installation
+### Option 3: Manual installation
 
 1. Download the latest release from the [Releases page](https://github.com/k3vmcd/ha-micro-air-easytouch/releases)
 2. Copy the `custom_components/micro_air_easytouch` folder into the `custom_components` folder of your Home Assistant configuration directory (create the folder if it doesn't exist)
@@ -80,6 +96,40 @@ This repository is not yet in the HACS default store, so it needs to be added as
 Home Assistant creates one climate entity per zone: one for single-zone units, one per zone for multi-zone units.
 
 Allow a few minutes after setup for all entities to populate.
+
+## Power and energy
+
+The thermostat doesn't measure electricity. It only reports what is running, so the power and energy sensors are **estimates**: the watts of your equipment, multiplied by its running time. They don't exist until you set them up:
+
+1. Go to **Settings > Devices & services > Micro-Air EasyTouch** and select **Configure**. With more than one zone, choose a zone first.
+2. Choose your air conditioner. Its watts are filled in, and you can change them. If it isn't listed, choose **Another model, or my own values**.
+3. Add the watts of your furnace or Aqua-Hot if you have one, and select **Submit**.
+4. In **Settings > Dashboards > Energy**, add **Zone 0 estimated energy** (or your zone) under the individual devices. Its use then leaves **Untracked consumption**.
+
+| Listed model | Cooling, fan on high | Cooling, fan on low | Fan alone, on high | Fan alone, on low |
+|---|---|---|---|---|
+| Coleman-Mach 15 PowerSaver, 15,000 BTU (38209, 48209) | 1341 W | 1261 W | 330 W | 250 W |
+| Coleman-Mach 15, 15,000 BTU (48204) | 1690 W | 1610 W | 390 W | 310 W |
+| Coleman-Mach 3 PowerSaver, 13,500 BTU (48208) | 1190 W | 1110 W | 330 W | 250 W |
+| Coleman-Mach 3 Plus, 13,500 BTU (48203) | 1650 W | 1570 W | 390 W | 310 W |
+| Coleman-Mach 1 PowerSaver, 11,000 BTU (48207) | 1080 W | 1000 W | 330 W | 250 W |
+
+Cooling with the fan on high is the published rating at 95 °F outdoors. On low, the difference between the two fan values is taken off. Coleman-Mach publishes no watts for the fan alone, so those are estimated from the rated amps in its Mach 15, Mach 3 Plus, and Mach 15 PowerSaver data sheets. The other two PowerSaver models are assumed to have the same fan as the Mach 15 PowerSaver. [profiles.py](custom_components/micro_air_easytouch/profiles.py) names every source.
+
+**Your own values are better.** Enter how much your RV's total power rises for the fan alone and for cooling, each with the fan on high and on low. Then [share them](https://github.com/k3vmcd/ha-micro-air-easytouch/issues/new?template=4_power_profile.yml), so that other owners can choose your model. The link on the watts page fills in the values you saved.
+
+How the fan counts:
+- Cooling, a heat pump, and a heat strip each have a value with the fan on high and one with it on low. If you leave the low one empty, the difference between the two fan values is taken off the high one. Speeds in between are worked out from both.
+- A fan that keeps running between cycles counts as the fan alone. A cycled or automatic fan counts as off between cycles.
+- The thermostat doesn't report the speed of an automatic fan, or of the fan while drying, so those count as high.
+
+Good to know:
+- If something runs that you entered no watts for, the power is unknown and no energy is counted for it.
+- The status is read about once a minute. Up to 15 minutes without a reading is filled in from the readings before and after it, for example while the phone app is connected. Longer gaps and the time while Home Assistant is stopped are not counted.
+- An air conditioner uses more in hot weather than in mild weather, so expect an estimate and not a meter reading.
+- For a furnace or Aqua-Hot, enter only its electricity, such as the blower and pumps. Gas and diesel are not counted. A furnace that assists a heat pump isn't seen, and while electric heat is locked out, the furnace's watts are used.
+- If several zones share one air conditioner, both count it while both run.
+- Air conditioners that aren't connected to an EasyTouch stay in **Untracked consumption**.
 
 ## Services
 
@@ -136,7 +186,13 @@ The same checks run on every pull request, and weekly against new Home Assistant
 
 To release, run [Prepare a release](https://github.com/k3vmcd/ha-micro-air-easytouch/actions/workflows/release.yaml), and then check and publish the draft it creates. It chooses the version: 0.4.0 after 0.3.0, or 0.4.0b1 for a pre-release. Type a version only to use another one, such as 0.4.1 for a small fix.
 
+To test a branch before merging it, update it from main, choose it under "Use workflow from", and choose the pre-release. Its notes name the branch. Full releases come only from main.
+
 ## Support
 
 - Questions: [GitHub Discussions](https://github.com/k3vmcd/ha-micro-air-easytouch/discussions)
 - Bugs: [GitHub Issues](https://github.com/k3vmcd/ha-micro-air-easytouch/issues)
+
+### Sponsor
+
+This integration is free, and every feature stays free. If it's useful to you, you can [sponsor its upkeep](https://github.com/sponsors/k3vmcd) with a one-time or monthly gift. Sponsorship helps pay for test hardware and maintenance time. It's optional, and it doesn't change how bugs or questions are handled.

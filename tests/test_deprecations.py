@@ -2,6 +2,7 @@
 
 import importlib
 import logging
+from unittest.mock import MagicMock
 
 import pytest
 from homeassistant.helpers import device_registry as dr
@@ -47,7 +48,7 @@ async def test_setup_is_not_reported(
 @pytest.mark.parametrize("mode", [2, 4, 6, 8])
 def test_old_and_new_names_agree(name, mode) -> None:
     """Old and new Home Assistant versions read the same temperatures."""
-    entity = climate.MicroAirEasyTouchClimate(None, MAC, 0, {})
+    entity = climate.MicroAirEasyTouchClimate(MagicMock(address=MAC), 0, {})
     entity._state = {
         "facePlateTemperature": 75,
         "mode_num": mode,

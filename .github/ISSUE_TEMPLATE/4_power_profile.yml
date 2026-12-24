@@ -1,0 +1,71 @@
+name: Share an air conditioner profile
+description: Add your air conditioner's watts to the list that everyone can choose from.
+title: "Power profile: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If you opened this from Home Assistant, any watts you saved for this model are filled in, so check them against what you measured. Only the brand, the model number, and at least one value are needed, so leave empty what you don't know.
+  - type: input
+    id: brand
+    attributes:
+      label: Brand and product name
+      placeholder: Coleman-Mach 15 PowerSaver, 15,000 BTU
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model number
+      description: On the rating label, often under the ceiling cover. Leave out the serial number.
+      placeholder: 38209-0690
+    validations:
+      required: true
+  - type: input
+    id: cooling
+    attributes:
+      label: Cooling with the fan on high (watts)
+      placeholder: "1341"
+  - type: input
+    id: cooling_low
+    attributes:
+      label: Cooling with the fan on low (watts)
+  - type: input
+    id: fan_high
+    attributes:
+      label: Fan alone on high (watts)
+  - type: input
+    id: fan_low
+    attributes:
+      label: Fan alone on low (watts)
+  - type: input
+    id: heat_pump
+    attributes:
+      label: Heat pump with the fan on high (watts)
+  - type: input
+    id: heat_pump_low
+    attributes:
+      label: Heat pump with the fan on low (watts)
+  - type: input
+    id: electric_heat
+    attributes:
+      label: Electric heat strip with the fan on high (watts)
+  - type: input
+    id: electric_heat_low
+    attributes:
+      label: Electric heat strip with the fan on low (watts)
+  - type: dropdown
+    id: method
+    attributes:
+      label: Where do the watts come from?
+      options:
+        - I measured this air conditioner alone, with a meter on its circuit
+        - I compared my RV's total power with it on and off
+        - Published by the manufacturer
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: The outdoor temperature while you measured, a link to the published numbers, and anything unusual, such as a soft starter.

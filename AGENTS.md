@@ -21,8 +21,11 @@ The connection code in `parser.py` was worked out on a real thermostat, and smal
 
 - Commands are JSON, written to one characteristic. The reply is read from another.
 - The thermostat accepts one Bluetooth connection at a time. Every exchange holds the lock in `parser.py`. Reading a status leaves the connection open, and the next command uses and closes it.
+- `coordinator.py` reads the status for every entity and owns the connection. The first read happens in `__init__.py`, before any entity exists. If it fails, Home Assistant sets the entry up again later, so don't wait for the thermostat in a platform. Unloading, a failed setup, and stopping Home Assistant close the connection.
 - `power` is system-wide. Sending `power: 0` stops every zone. To turn one zone off, send that zone's `mode: 0`.
 - `Z_sts` in the status holds 16 values for each zone. Value 10 is the mode that is set, 12 is the room temperature, and 15 holds flags for what is running now.
+- The flags in value 15 are 1 for an active cycle, 2 for cooling, 4 for heating, and 16 while electric heat is locked out. The app calls 2 "Cooling" and has a separate flag for a delayed start, so 2 without 1 still counts as cooling.
+- Nothing in the status measures electricity. Power and energy are estimates from what runs and the watts the owner chose or entered. Never use watts that they didn't confirm. A new entry in `profiles.py` needs a source, and a row in the README.
 - `PRM[1]` holds system-wide flags: 8 is power, 16 is schedule, and 64 is away.
 - `Get Config` answers what one zone supports: `MAV` has a bit for each mode, `SPL` holds the lowest and highest cooling and heating setpoints, and `FA` holds the fan choices by mode. It is read once.
 - Modes: 0 off, 1 fan, 2 cool, 3 heat, 4 furnace, 5 heat pump, 6 dry, 7 heat strip, 8 auto, 9 auto with heat strip, 10 auto with heat pump, 11 auto with furnace, 12 electric, 13 gas.

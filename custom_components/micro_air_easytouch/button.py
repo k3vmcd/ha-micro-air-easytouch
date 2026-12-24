@@ -4,7 +4,6 @@ from __future__ import annotations
 import logging
 
 from homeassistant.components.button import ButtonEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import DeviceInfo
@@ -12,20 +11,21 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.components.bluetooth import async_ble_device_from_address
 
 from .const import DOMAIN
+from .coordinator import MicroAirEasyTouchConfigEntry
 from .micro_air_easytouch.parser import MicroAirEasyTouchBluetoothDeviceData  # Corrected import
 
 _LOGGER = logging.getLogger(__name__)
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: MicroAirEasyTouchConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up MicroAirEasyTouch button based on a config entry."""
-    data = hass.data[DOMAIN][config_entry.entry_id]["data"]
-    mac_address = config_entry.unique_id
-    assert mac_address is not None
-    async_add_entities([MicroAirEasyTouchRebootButton(data, mac_address)])
+    coordinator = config_entry.runtime_data
+    async_add_entities(
+        [MicroAirEasyTouchRebootButton(coordinator.thermostat, coordinator.address)]
+    )
 
 class MicroAirEasyTouchRebootButton(ButtonEntity):
     """Representation of a reboot button for MicroAirEasyTouch."""
