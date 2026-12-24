@@ -26,6 +26,7 @@ Additional:
 - Fault sensor per zone, with the fault's name in its `fault` attribute (for example "No AC power" or "Freeze detected")
 - Estimated power and energy per zone for the Energy dashboard, once you choose your air conditioner or enter its watts (see [Power and energy](#power-and-energy))
 - Reboot button for the thermostat
+- Installed firmware version, on the device page and in a **Firmware** update entity. For a thermostat model with a known newer release, the entity can install it. The thermostat downloads the firmware itself, so it needs Wi-Fi with internet access (a green Wi-Fi symbol)
 - Switches that are disabled until you enable them on the device page, so nobody turns them on by accident:
   - System power, which turns every zone off or back on at once, on units with more than one zone
   - Schedule, which shows whether the thermostat's own schedule is on, and turns it off if it changes settings behind your automations

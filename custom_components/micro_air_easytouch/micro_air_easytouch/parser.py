@@ -144,6 +144,8 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         self._ble_device = None
         # Whether the last attempt to read the status succeeded
         self.available = False
+        # While the thermostat installs firmware, nothing may connect to it
+        self.updating = False
         self.current_state: dict = {}
         self._last_status_time: float = float("-inf")
         # What each zone's equipment supports, see fetch_zone_configs()
@@ -559,7 +561,49 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
     async def reboot_device(self, hass, ble_device: BLEDevice) -> bool:
         """Reboot the device, serialized against other BLE transactions."""
         async with self.lock:
+            if self.updating:
+                return False
             return await self._reboot_device_locked(hass, ble_device)
+
+    async def start_firmware_update(
+        self, hass, ble_device: BLEDevice, command: dict
+    ) -> bool:
+        """Send the command to install firmware, and keep others away after it.
+
+        It is written once and never repeated. From then on `updating` is set,
+        also after an error, because the thermostat may have received it. The
+        caller clears it, and then checks the version.
+        """
+        async with self.lock:
+            if self.updating:
+                return False
+            try:
+                self._ble_device = ble_device
+                if not self._client or not self._client.is_connected:
+                    self._client = await self._connect_to_device(ble_device)
+                    if not self._client or not self._client.is_connected:
+                        return False
+                    if not await self.authenticate(self._password):
+                        return False
+                self.updating = True
+                await self._client.write_gatt_char(
+                    UUIDS["jsonCmd"], json.dumps(command).encode(), response=True
+                )
+            except Exception as e:  # noqa: BLE001
+                _LOGGER.warning("Error sending the firmware update: %s", e)
+            finally:
+                try:
+                    if self._client and self._client.is_connected:
+                        await self._client.disconnect()
+                except Exception as e:  # noqa: BLE001
+                    _LOGGER.debug("Error disconnecting: %s", e)
+                self._client = None
+            if self.updating:
+                self.mark_unavailable()
+                # New firmware can support other modes, limits, and fans
+                self.zone_configs.clear()
+                self._zone_config_attempts = 0
+            return self.updating
 
     async def _reboot_device_locked(self, hass, ble_device: BLEDevice) -> bool:
         """Reboot the device by sending reset command. Caller must hold self.lock."""
@@ -631,6 +675,8 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         from a single BLE transaction.
         """
         async with self.lock:
+            if self.updating:
+                return None
             if (
                 max_age > 0
                 and self.current_state
@@ -687,6 +733,8 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         """
         zones = self.current_state.get("available_zones", [])
         async with self.lock:
+            if self.updating:
+                return
             missing = [zone for zone in zones if zone not in self.zone_configs]
             if not missing or self._zone_config_attempts >= MAX_CONFIG_ATTEMPTS:
                 return
@@ -710,6 +758,8 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
     async def send_command(self, hass, ble_device: BLEDevice, command: dict) -> bool:
         """Send command, serialized against every other BLE transaction."""
         async with self.lock:
+            if self.updating:
+                return False
             result = await self._send_command_locked(hass, ble_device, command)
         if result and command.get("Type") == "Change":
             # State-changing commands invalidate the cached device state so
