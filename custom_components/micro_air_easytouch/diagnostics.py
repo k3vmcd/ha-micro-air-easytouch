@@ -5,10 +5,11 @@ import time
 from typing import Any
 
 from homeassistant.components.bluetooth import async_last_service_info
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
 from .const import CONF_ZONES, DOMAIN
+from .coordinator import MicroAirEasyTouchConfigEntry
 
 # The parts of the raw status that are known to hold nothing private. Anything
 # else is listed by name and type only, because firmware can add fields.
@@ -26,17 +27,16 @@ def _redact(reply: dict[str, Any], safe: set[str]) -> dict[str, Any]:
 
 
 async def async_get_config_entry_diagnostics(
-    hass: HomeAssistant, entry: ConfigEntry
+    hass: HomeAssistant, entry: MicroAirEasyTouchConfigEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
-    domain_data = hass.data.get(DOMAIN, {})
-    # Missing while the entry is not loaded
-    data = domain_data.get(entry.entry_id, {}).get("data")
+    loaded = entry.state is ConfigEntryState.LOADED
+    data = entry.runtime_data.thermostat if loaded else None
     address = entry.unique_id
     assert address is not None
     advertisement = async_last_service_info(hass, address, connectable=True)
     status = data.current_state.get("ALL", {}) if data else {}
-    delays = domain_data.get("device_delays", {}).get(address, {})
+    delays = hass.data.get(DOMAIN, {}).get("device_delays", {}).get(address, {})
     return {
         "bluetooth": {
             "connectable": advertisement is not None,

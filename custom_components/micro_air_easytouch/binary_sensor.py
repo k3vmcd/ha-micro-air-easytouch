@@ -8,14 +8,17 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
-from .micro_air_easytouch.parser import MicroAirEasyTouchBluetoothDeviceData
+from .coordinator import (
+    MicroAirEasyTouchConfigEntry,
+    MicroAirEasyTouchCoordinator,
+    MicroAirEasyTouchEntity,
+)
 
 # Zone fault codes, 0 means no fault
 FAULTS = {
@@ -37,15 +40,13 @@ FAULTS = {
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: MicroAirEasyTouchConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up a fault sensor for every zone the thermostat reports."""
-    data: MicroAirEasyTouchBluetoothDeviceData = hass.data[DOMAIN][
-        config_entry.entry_id
-    ]["data"]
-    mac_address = config_entry.unique_id
-    assert mac_address is not None
+    coordinator = config_entry.runtime_data
+    data = coordinator.thermostat
+    mac_address = coordinator.address
     added: set[int] = set()
 
     @callback
@@ -55,32 +56,30 @@ async def async_setup_entry(
         if new:
             added.update(new)
             async_add_entities(
-                MicroAirEasyTouchFaultSensor(data, mac_address, zone)
+                MicroAirEasyTouchFaultSensor(coordinator, mac_address, zone)
                 for zone in sorted(new)
             )
 
-    data.register_callback(_add_new_zones)
-    config_entry.async_on_unload(lambda: data.unregister_callback(_add_new_zones))
+    config_entry.async_on_unload(coordinator.async_add_listener(_add_new_zones))
     _add_new_zones()
 
 
-class MicroAirEasyTouchFaultSensor(BinarySensorEntity):
+class MicroAirEasyTouchFaultSensor(MicroAirEasyTouchEntity, BinarySensorEntity):
     """Turns on while a zone reports a fault."""
 
     _attr_has_entity_name = True
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
     _attr_entity_category = EntityCategory.DIAGNOSTIC
-    _attr_should_poll = False
     _attr_translation_key = "zone_fault"
 
     def __init__(
         self,
-        data: MicroAirEasyTouchBluetoothDeviceData,
+        coordinator: MicroAirEasyTouchCoordinator,
         mac_address: str,
         zone: int,
     ) -> None:
         """Initialize the fault sensor."""
-        self._data = data
+        super().__init__(coordinator)
         self._zone = zone
         self._attr_unique_id = f"microaireasytouch_{mac_address}_fault_zone_{zone}"
         self._attr_translation_placeholders = {"zone": str(zone)}
@@ -98,11 +97,6 @@ class MicroAirEasyTouchFaultSensor(BinarySensorEntity):
         return zones.get(self._zone, {}).get("fault_num")
 
     @property
-    def available(self) -> bool:
-        """Return whether the thermostat answered the last status read."""
-        return self._data.available
-
-    @property
     def is_on(self) -> bool | None:
         """Return whether the zone reports a fault."""
         return None if self._fault is None else self._fault > 0
@@ -116,11 +110,3 @@ class MicroAirEasyTouchFaultSensor(BinarySensorEntity):
             "fault": FAULTS.get(self._fault, "Unknown fault"),
             "fault_code": self._fault,
         }
-
-    async def async_added_to_hass(self) -> None:
-        """Follow the shared device state."""
-        self._data.register_callback(self.async_write_ha_state)
-
-    async def async_will_remove_from_hass(self) -> None:
-        """Stop following the shared device state."""
-        self._data.unregister_callback(self.async_write_ha_state)

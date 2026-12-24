@@ -285,10 +285,28 @@ async def test_energy(
     assert total() == pytest.approx(expected + 1.4 / 60)
 
 
+async def test_reused_status_is_not_a_reading(
+    hass, thermostat, setup_integration, entity_id, enter_watts, refresh, clock
+):
+    """The end of an update doesn't split the time between two readings."""
+    thermostat.status["Z_sts"] = {"0": IDLE}
+    entry = await setup_integration()
+    await enter_watts(entry, WATTS)
+    energy = entity_id("sensor", "estimated_energy_zone_0")
+    await refresh(entry)
+    clock.return_value += 30
+    entry.runtime_data.async_update_listeners()
+    clock.return_value += 30
+    thermostat.status["Z_sts"]["0"] = COOLING
+    await refresh(entry)
+    # Half of the 1.4 kW, for the whole minute
+    assert float(hass.states.get(energy).state) == pytest.approx(0.7 / 60)
+
+
 async def test_energy_continues_after_a_restart(
     hass, thermostat, setup_integration, entity_id, enter_watts, refresh, clock
 ):
-    """The total is restored, also while the thermostat does not answer."""
+    """The total is restored, also when the thermostat does not answer at first."""
     thermostat.status["Z_sts"] = {"0": COOLING}
     entry = await setup_integration()
     await enter_watts(entry, WATTS)
@@ -307,12 +325,13 @@ async def test_energy_continues_after_a_restart(
     )
     status, thermostat.status = thermostat.status, {}
     clock.return_value += 60
-    assert await hass.config_entries.async_setup(entry.entry_id)
+    assert not await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    assert float(hass.states.get(energy).state) == 12.5
+    assert hass.states.get(energy).state == "unavailable"
 
     thermostat.status = status
-    await refresh(entry)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
     assert float(hass.states.get(energy).state) == 12.5
     clock.return_value += 60
     await refresh(entry)
@@ -513,7 +532,7 @@ def test_issue_form_takes_the_values_of_the_link():
 async def test_form_before_any_reading(hass, thermostat, setup_integration):
     """The form needs to know the zones."""
     thermostat.status = {}
-    entry = await setup_integration()
+    entry = await setup_integration(ready=False)
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "zones_unknown"

@@ -19,7 +19,11 @@ from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import CONF_ZONES, DOMAIN
-from .micro_air_easytouch.parser import MicroAirEasyTouchBluetoothDeviceData
+from .coordinator import (
+    MicroAirEasyTouchConfigEntry,
+    MicroAirEasyTouchCoordinator,
+    MicroAirEasyTouchEntity,
+)
 from .power import estimate_power
 
 _LOGGER = logging.getLogger(__name__)
@@ -31,16 +35,14 @@ MAX_READING_GAP_SECONDS = 15 * 60
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: MicroAirEasyTouchConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up MicroAirEasyTouch sensor platform."""
-    data: MicroAirEasyTouchBluetoothDeviceData = hass.data[DOMAIN][
-        config_entry.entry_id
-    ]["data"]
-    mac_address = config_entry.unique_id
-    assert mac_address is not None
-    async_add_entities([MicroAirEasyTouchTemperatureSensor(data, mac_address)])
+    coordinator = config_entry.runtime_data
+    data = coordinator.thermostat
+    mac_address = coordinator.address
+    async_add_entities([MicroAirEasyTouchTemperatureSensor(coordinator, mac_address)])
 
     added = False
 
@@ -50,10 +52,11 @@ async def async_setup_entry(
         nonlocal added
         if not added and data.current_state.get("outdoor_temperature") is not None:
             added = True
-            async_add_entities([MicroAirEasyTouchOutdoorSensor(data, mac_address)])
+            async_add_entities(
+                [MicroAirEasyTouchOutdoorSensor(coordinator, mac_address)]
+            )
 
-    data.register_callback(_add_outdoor_sensor)
-    config_entry.async_on_unload(lambda: data.unregister_callback(_add_outdoor_sensor))
+    config_entry.async_on_unload(coordinator.async_add_listener(_add_outdoor_sensor))
     _add_outdoor_sensor()
 
     estimated: set[str] = set()
@@ -67,10 +70,10 @@ async def async_setup_entry(
             async_add_entities(
                 [
                     MicroAirEasyTouchPowerSensor(
-                        data, config_entry, mac_address, int(zone)
+                        coordinator, config_entry, mac_address, int(zone)
                     ),
                     MicroAirEasyTouchEnergySensor(
-                        data, config_entry, mac_address, int(zone)
+                        coordinator, config_entry, mac_address, int(zone)
                     ),
                 ]
             )
@@ -83,22 +86,21 @@ async def async_setup_entry(
     _add_estimates()
 
 
-class MicroAirEasyTouchTemperatureSensor(SensorEntity):
+class MicroAirEasyTouchTemperatureSensor(MicroAirEasyTouchEntity, SensorEntity):
     """Representation of the MicroAirEasyTouch ambient temperature sensor."""
 
     _attr_has_entity_name = True
     _attr_device_class = SensorDeviceClass.TEMPERATURE
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_native_unit_of_measurement = UnitOfTemperature.FAHRENHEIT
-    _attr_should_poll = False
 
     def __init__(
         self,
-        data: MicroAirEasyTouchBluetoothDeviceData,
+        coordinator: MicroAirEasyTouchCoordinator,
         mac_address: str,
     ) -> None:
         """Initialize the temperature sensor."""
-        self._data = data
+        super().__init__(coordinator)
         self._mac_address = mac_address
         self._attr_unique_id = f"microaireasytouch_{mac_address}_current_temperature"
         self._attr_translation_key = "current_temperature"
@@ -110,21 +112,14 @@ class MicroAirEasyTouchTemperatureSensor(SensorEntity):
         )
 
     @property
+    def available(self) -> bool:
+        """Stay available with the last reading while the thermostat is away."""
+        return True
+
+    @property
     def native_value(self) -> float | None:
         """Return the current ambient temperature from shared device state."""
         return self._data.current_state.get("facePlateTemperature")
-
-    def _handle_data_update(self) -> None:
-        """Push updated state to Home Assistant when shared data changes."""
-        self.schedule_update_ha_state()
-
-    async def async_added_to_hass(self) -> None:
-        """Register callback to update when climate platform fetches data."""
-        self._data.register_callback(self._handle_data_update)
-
-    async def async_will_remove_from_hass(self) -> None:
-        """Unregister callback when entity is removed."""
-        self._data.unregister_callback(self._handle_data_update)
 
 
 class MicroAirEasyTouchOutdoorSensor(MicroAirEasyTouchTemperatureSensor):
@@ -132,11 +127,11 @@ class MicroAirEasyTouchOutdoorSensor(MicroAirEasyTouchTemperatureSensor):
 
     def __init__(
         self,
-        data: MicroAirEasyTouchBluetoothDeviceData,
+        coordinator: MicroAirEasyTouchCoordinator,
         mac_address: str,
     ) -> None:
         """Initialize the outdoor temperature sensor."""
-        super().__init__(data, mac_address)
+        super().__init__(coordinator, mac_address)
         self._attr_unique_id = f"microaireasytouch_{mac_address}_outdoor_temperature"
         self._attr_translation_key = "outdoor_temperature"
 
@@ -151,22 +146,21 @@ class MicroAirEasyTouchOutdoorSensor(MicroAirEasyTouchTemperatureSensor):
         return self._data.current_state.get("outdoor_temperature")
 
 
-class MicroAirEasyTouchEstimateSensor(SensorEntity):
+class MicroAirEasyTouchEstimateSensor(MicroAirEasyTouchEntity, SensorEntity):
     """Base for values estimated from what a zone is running."""
 
     _attr_has_entity_name = True
-    _attr_should_poll = False
     _estimate_key: str
 
     def __init__(
         self,
-        data: MicroAirEasyTouchBluetoothDeviceData,
+        coordinator: MicroAirEasyTouchCoordinator,
         config_entry: ConfigEntry,
         mac_address: str,
         zone: int,
     ) -> None:
         """Initialize the sensor."""
-        self._data = data
+        super().__init__(coordinator)
         self._config_entry = config_entry
         self._zone = zone
         self._attr_unique_id = (
@@ -205,11 +199,6 @@ class MicroAirEasyTouchEstimateSensor(SensorEntity):
             self._watts,
         )
 
-    @callback
-    def _handle_data_update(self) -> None:
-        """Follow the shared device state."""
-        self.async_write_ha_state()
-
     async def _handle_options_update(
         self, hass: HomeAssistant, entry: ConfigEntry
     ) -> None:
@@ -219,10 +208,6 @@ class MicroAirEasyTouchEstimateSensor(SensorEntity):
     async def async_added_to_hass(self) -> None:
         """Follow the shared device state and the options."""
         await super().async_added_to_hass()
-        self._data.register_callback(self._handle_data_update)
-        self.async_on_remove(
-            lambda: self._data.unregister_callback(self._handle_data_update)
-        )
         self.async_on_remove(
             self._config_entry.add_update_listener(self._handle_options_update)
         )
@@ -264,6 +249,12 @@ class MicroAirEasyTouchEnergySensor(MicroAirEasyTouchEstimateSensor, RestoreSens
     _attr_native_value: float = 0.0
     _last_reading: tuple[float, float | None] | None = None
     _counted_watts: dict[str, Any] | None = None
+    _counted_status: dict[str, Any] | None = None
+
+    @property
+    def available(self) -> bool:
+        """Return that the total so far is always known."""
+        return True
 
     async def async_added_to_hass(self) -> None:
         """Continue from the total before the restart."""
@@ -272,6 +263,7 @@ class MicroAirEasyTouchEnergySensor(MicroAirEasyTouchEstimateSensor, RestoreSens
             self._attr_native_value = float(last.native_value)
         await super().async_added_to_hass()
         self._counted_watts = self._watts
+        self._counted_status = self._data.current_state
         self._count()
 
     @callback
@@ -295,9 +287,17 @@ class MicroAirEasyTouchEnergySensor(MicroAirEasyTouchEstimateSensor, RestoreSens
         self._attr_native_value += (start + end) / 2 * seconds / 3_600_000
 
     @callback
-    def _handle_data_update(self) -> None:
-        """Count each new reading."""
-        self._count()
+    def _handle_coordinator_update(self) -> None:
+        """Count each new reading, and each change that a command made to it.
+
+        The coordinator also reports the end of an update, and a status that was
+        reused. Neither is a new reading.
+        """
+        status = self._data.current_state
+        last_power = self._last_reading[1] if self._last_reading else None
+        if status is not self._counted_status or self._power != last_power:
+            self._counted_status = status
+            self._count()
         self.async_write_ha_state()
 
     async def _handle_options_update(

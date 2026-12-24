@@ -13,7 +13,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 import homeassistant.helpers.config_validation as cv
 
 from .const import DOMAIN
-from .micro_air_easytouch.parser import MicroAirEasyTouchBluetoothDeviceData
+from .coordinator import MicroAirEasyTouchCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -46,7 +46,7 @@ async def _async_set_location(hass: HomeAssistant, call: ServiceCall) -> None:
             translation_placeholders={"address": address},
         )
 
-    device_data: MicroAirEasyTouchBluetoothDeviceData = hass.data[DOMAIN][entry.entry_id]["data"]
+    coordinator: MicroAirEasyTouchCoordinator = entry.runtime_data
     command = {
         "Type": "Get Status",
         "Zone": 0,  # Location setting is global, not zone-specific
@@ -54,7 +54,7 @@ async def _async_set_location(hass: HomeAssistant, call: ServiceCall) -> None:
         "LON": f"{call.data['longitude']:.5f}",
         "TM": int(time.time())
     }
-    if not await device_data.send_command(hass, ble_device, command):
+    if not await coordinator.thermostat.send_command(hass, ble_device, command):
         raise HomeAssistantError(
             translation_domain=DOMAIN,
             translation_key="command_failed",

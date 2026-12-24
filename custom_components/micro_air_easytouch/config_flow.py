@@ -12,6 +12,7 @@ from homeassistant.components.bluetooth import (
 )
 from homeassistant.config_entries import (
     ConfigEntry,
+    ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
     OptionsFlow,
@@ -204,8 +205,9 @@ class MicroAirEasyTouchOptionsFlow(OptionsFlow):
     @property
     def _device(self) -> MicroAirEasyTouchBluetoothDeviceData | None:
         """Return the thermostat's data, which is missing while not loaded."""
-        entries = self.hass.data.get(DOMAIN, {})
-        return entries.get(self._entry.entry_id, {}).get("data")
+        if self._entry.state is not ConfigEntryState.LOADED:
+            return None
+        return self._entry.runtime_data.thermostat
 
     @property
     def _saved(self) -> dict[str, Any]:

@@ -88,8 +88,8 @@ async def test_mode_is_known_before_the_next_status(
     thermostat.status["Z_sts"]["0"] = zone_status(mode=6)
     await setup_integration()
     zone = entity_id("climate", "climate_zone_0")
-    entity = f"{PACKAGE}.climate.MicroAirEasyTouchClimate"
-    with patch(f"{entity}._async_fetch_state", AsyncMock()):
+    coordinator = f"{PACKAGE}.coordinator.MicroAirEasyTouchCoordinator"
+    with patch(f"{coordinator}.async_refresh_zone", AsyncMock()):
         await _call(hass, "set_hvac_mode", zone, hvac_mode="cool")
         await _call(hass, "turn_off", zone)
         await _call(hass, "turn_on", zone)
@@ -117,10 +117,10 @@ async def test_turning_on_while_another_mode_is_pending(
     await setup_integration()
     zone = entity_id("climate", "climate_zone_0")
     entry = hass.config_entries.async_entries(DOMAIN)[0]
-    data = hass.data[DOMAIN][entry.entry_id]["data"]
+    data = entry.runtime_data.thermostat
     calls = []
-    entity = f"{PACKAGE}.climate.MicroAirEasyTouchClimate"
-    with patch(f"{entity}._async_fetch_state", AsyncMock()):
+    coordinator = f"{PACKAGE}.coordinator.MicroAirEasyTouchCoordinator"
+    with patch(f"{coordinator}.async_refresh_zone", AsyncMock()):
         async with data.lock:
             for service, extra in (
                 ("set_hvac_mode", {"hvac_mode": "cool"}),

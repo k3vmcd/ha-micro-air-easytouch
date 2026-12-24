@@ -79,7 +79,7 @@ async def test_failed_command_is_reported(
     """A command that does not arrive raises, and the state stays."""
     entry = await setup_integration()
     switch = entity_id("switch", "system_power")
-    data = hass.data[DOMAIN][entry.entry_id]["data"]
+    data = entry.runtime_data.thermostat
 
     async def _fail(*_args):
         return False
@@ -114,9 +114,9 @@ async def test_unavailable_while_thermostat_does_not_answer(
     assert hass.states.get(entity).state == "on"
 
     # Out of Bluetooth range
-    climate = "custom_components.micro_air_easytouch.climate"
+    coordinator = "custom_components.micro_air_easytouch.coordinator"
     zone = hass.states.async_entity_ids("climate")[0]
-    with patch(f"{climate}.async_ble_device_from_address", return_value=None):
+    with patch(f"{coordinator}.async_ble_device_from_address", return_value=None):
         await async_update_entity(hass, zone)
         await hass.async_block_till_done()
     assert hass.states.get(entity).state == "unavailable"

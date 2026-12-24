@@ -195,7 +195,7 @@ async def test_poll_does_not_undo_a_choice_being_sent(hass, thermostat, zone):
     """A status read just before the command still has the previous source."""
     entity = await zone(0, 2, 4, 5, 10, 11, now=4)
     entry = hass.config_entries.async_entries(DOMAIN)[0]
-    data = hass.data[DOMAIN][entry.entry_id]["data"]
+    data = entry.runtime_data.thermostat
     async with data.lock:
         choice = hass.async_create_task(
             _call(hass, "set_preset_mode", entity, preset_mode="Heat Pump")
@@ -214,17 +214,28 @@ async def test_slow_poll_does_not_undo_a_choice(hass, thermostat, zone, monkeypa
     """A choice made while a poll reads the configuration is kept."""
     entity = await zone(0, 2, 4, 5, 10, 11, now=4)
     entry = hass.config_entries.async_entries(DOMAIN)[0]
-    data = hass.data[DOMAIN][entry.entry_id]["data"]
-    seen = []
+    data = entry.runtime_data.thermostat
+    seen, calls, shown = [], [], []
 
     async def _choose_meanwhile(*_args):
         if not seen:
             seen.append(True)
             thermostat.status["Z_sts"]["0"] = zone_status(mode=5)
-            await _call(hass, "set_preset_mode", entity, preset_mode="Heat Pump")
+            call = _call(hass, "set_preset_mode", entity, preset_mode="Heat Pump")
+            calls.append(hass.async_create_task(call))
+            while not thermostat.changes:
+                await asyncio.sleep(0)
+            entry.runtime_data.async_add_listener(
+                lambda: shown.append(
+                    hass.states.get(entity).attributes["preset_mode"]
+                )
+            )
 
     monkeypatch.setattr(data, "fetch_zone_configs", _choose_meanwhile)
     await async_update_entity(hass, entity)
+    await asyncio.gather(*calls)
+    # What the first poll showed at its end, before the next status was read
+    assert shown[0] == "Heat Pump"
     assert hass.states.get(entity).attributes["preset_mode"] == "Heat Pump"
 
 
@@ -232,7 +243,7 @@ async def test_poll_between_two_choices_keeps_the_last(hass, thermostat, zone, m
     """A poll after the first of two overlapping writes keeps the second choice."""
     entity = await zone(0, 2, 4, 5, 10, 11, now=5)
     entry = hass.config_entries.async_entries(DOMAIN)[0]
-    data = hass.data[DOMAIN][entry.entry_id]["data"]
+    data = entry.runtime_data.thermostat
     finish = [asyncio.Event(), asyncio.Event()]
     started = []
 
@@ -270,7 +281,7 @@ async def test_choice_while_heat_is_pending_is_sent(hass, thermostat, zone):
     """A source chosen before a Heat request is delivered still reaches the zone."""
     entity = await zone(0, 2, 4, 5, now=2)
     entry = hass.config_entries.async_entries(DOMAIN)[0]
-    data = hass.data[DOMAIN][entry.entry_id]["data"]
+    data = entry.runtime_data.thermostat
     async with data.lock:
         heat = hass.async_create_task(
             _call(hass, "set_hvac_mode", entity, hvac_mode="heat")
@@ -293,7 +304,7 @@ async def test_choice_before_the_next_status_does_not_turn_heat_on(
     """A source chosen right after Cool was sent is only remembered."""
     entity = await zone(0, 2, 4, 5, now=4)
     entry = hass.config_entries.async_entries(DOMAIN)[0]
-    data = hass.data[DOMAIN][entry.entry_id]["data"]
+    data = entry.runtime_data.thermostat
     reading, finish = asyncio.Event(), asyncio.Event()
     get_zone_status = data.get_zone_status
 
@@ -368,7 +379,7 @@ async def test_choice_while_a_temperature_and_heat_are_pending(hass, thermostat,
     """A source chosen before set_temperature is delivered still reaches the zone."""
     entity = await zone(0, 2, 4, 5, now=2)
     entry = hass.config_entries.async_entries(DOMAIN)[0]
-    data = hass.data[DOMAIN][entry.entry_id]["data"]
+    data = entry.runtime_data.thermostat
     async with data.lock:
         heat = hass.async_create_task(
             _call(hass, "set_temperature", entity, hvac_mode="heat", temperature=68)
