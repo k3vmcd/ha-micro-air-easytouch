@@ -19,10 +19,16 @@ MACH_15_DATA_SHEET = (
     "Airxcel-AC-units-15k-BTU.pdf"
 )
 
-# Coleman-Mach publishes no watts for the fan alone. These are the rated 2.7 and
-# 3.4 A at 115 V of the fan in the Mach 15 (482X4) and Mach 3 Plus (482X3) data
-# sheets, rounded down. Its other models here are assumed to have a similar fan.
+MACH_15_POWERSAVER_DATA_SHEET = (
+    "https://www.gdrvowners.com/filedata/fetch?id=93026&d=1661169286"
+)
+
+# Coleman-Mach publishes amps for the fan, but no watts. These are the rated amps
+# at 115 V, rounded down: 2.7 and 3.4 A in the Mach 15 (482X4) and Mach 3 Plus
+# (482X3) data sheets, and 2.2 and 2.9 A in the Mach 15 PowerSaver (482X9) one.
+# The other PowerSaver models are assumed to have a similar fan.
 COLEMAN_FANS = {CONF_FAN_LOW: 310, CONF_FAN_HIGH: 390}
+COLEMAN_POWERSAVER_FANS = {CONF_FAN_LOW: 250, CONF_FAN_HIGH: 330}
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -38,11 +44,8 @@ class Profile:
 PROFILES = {
     "coleman_mach_15_powersaver": Profile(
         name="Coleman-Mach 15 PowerSaver, 15,000 BTU (38209, 48209)",
-        watts={CONF_COOLING: 1341, **COLEMAN_FANS},
-        source=(
-            "https://www.rvproductsshop.com/coleman-mach-38209-0690-15-000-btu-120v"
-            "-air-conditioner-powersaver-ducted-quiet-dq-textured-black.html"
-        ),
+        watts={CONF_COOLING: 1341, **COLEMAN_POWERSAVER_FANS},
+        source=MACH_15_POWERSAVER_DATA_SHEET,
     ),
     "coleman_mach_15": Profile(
         name="Coleman-Mach 15, 15,000 BTU (48204)",
@@ -51,7 +54,7 @@ PROFILES = {
     ),
     "coleman_mach_3_powersaver": Profile(
         name="Coleman-Mach 3 PowerSaver, 13,500 BTU (48208)",
-        watts={CONF_COOLING: 1190, **COLEMAN_FANS},
+        watts={CONF_COOLING: 1190, **COLEMAN_POWERSAVER_FANS},
         source=COLEMAN_SPECIFICATIONS,
     ),
     "coleman_mach_3_plus": Profile(
@@ -61,7 +64,7 @@ PROFILES = {
     ),
     "coleman_mach_1_powersaver": Profile(
         name="Coleman-Mach 1 PowerSaver, 11,000 BTU (48207)",
-        watts={CONF_COOLING: 1080, **COLEMAN_FANS},
+        watts={CONF_COOLING: 1080, **COLEMAN_POWERSAVER_FANS},
         source=COLEMAN_SPECIFICATIONS,
     ),
 }

@@ -380,7 +380,7 @@ async def test_profile_fills_in_the_watts(hass, setup_integration, entity_id):
     model = "coleman_mach_15_powersaver"
     result = await open_form(hass, entry, "0", model)
     values = {k: v for k, v in suggested(result).items() if v is not None}
-    assert values == {"cooling": 1341, "fan_low": 310, "fan_high": 390}
+    assert values == {"cooling": 1341, "fan_low": 250, "fan_high": 330}
     await hass.config_entries.options.async_configure(
         result["flow_id"], values | {"cooling": 1300, "furnace": 90}
     )
@@ -393,7 +393,7 @@ async def test_profile_fills_in_the_watts(hass, setup_integration, entity_id):
     assert suggested(result)["cooling"] == 1300
     link = parse_qs(urlsplit(result["description_placeholders"]["share_url"]).query)
     assert link["cooling"] == ["1300"]
-    assert link["fan_low"] == ["310"]
+    assert link["fan_low"] == ["250"]
 
     result = await open_form(hass, entry, "0", "coleman_mach_3_plus")
     assert suggested(result)["cooling"] == 1650

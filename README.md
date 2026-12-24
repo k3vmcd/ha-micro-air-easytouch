@@ -108,13 +108,13 @@ The thermostat doesn't measure electricity. It only reports what is running, so 
 
 | Listed model | Cooling, fan on high | Fan alone, low and high |
 |---|---|---|
-| Coleman-Mach 15 PowerSaver, 15,000 BTU (38209, 48209) | 1341 W | 310 W and 390 W |
+| Coleman-Mach 15 PowerSaver, 15,000 BTU (38209, 48209) | 1341 W | 250 W and 330 W |
 | Coleman-Mach 15, 15,000 BTU (48204) | 1690 W | 310 W and 390 W |
-| Coleman-Mach 3 PowerSaver, 13,500 BTU (48208) | 1190 W | 310 W and 390 W |
+| Coleman-Mach 3 PowerSaver, 13,500 BTU (48208) | 1190 W | 250 W and 330 W |
 | Coleman-Mach 3 Plus, 13,500 BTU (48203) | 1650 W | 310 W and 390 W |
-| Coleman-Mach 1 PowerSaver, 11,000 BTU (48207) | 1080 W | 310 W and 390 W |
+| Coleman-Mach 1 PowerSaver, 11,000 BTU (48207) | 1080 W | 250 W and 330 W |
 
-Cooling is the published rating at 95 °F outdoors. Coleman-Mach publishes no watts for the fan alone, so those are estimated from the rated amps of the Mach 15 and Mach 3 Plus fan, and are probably a little high. [profiles.py](custom_components/micro_air_easytouch/profiles.py) names every source.
+Cooling is the published rating at 95 °F outdoors. Coleman-Mach publishes no watts for the fan alone, so those are estimated from the rated amps in its Mach 15, Mach 3 Plus, and Mach 15 PowerSaver data sheets. The other two PowerSaver models are assumed to have the same fan as the Mach 15 PowerSaver. [profiles.py](custom_components/micro_air_easytouch/profiles.py) names every source.
 
 **Your own values are better.** Enter how much your RV's total power rises when the fan starts, and when it cools with the fan on high. Then [share them](https://github.com/k3vmcd/ha-micro-air-easytouch/issues/new?template=4_power_profile.yml), so that other owners can choose your model. The link on the watts page fills in the values you saved.
 
