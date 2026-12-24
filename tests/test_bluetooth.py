@@ -545,6 +545,26 @@ async def test_reboot(hass, radio, start) -> None:
     ]
 
 
+async def test_firmware_update(hass, radio, start) -> None:
+    """The install command is written once, on the open connection."""
+    await start(zone_status())
+    radio.take_log()
+
+    (data,) = (
+        entry["data"] for entry in hass.data[DOMAIN].values() if "data" in entry
+    )
+    ble_device = bluetooth.async_ble_device_from_address(hass, MAC)
+    install = {"Type": "UPDATE", "Revision": "1.0.6.1"}
+    assert await data.start_firmware_update(hass, ble_device, install)
+    assert radio.take_log() == [command(**install), "disconnect"]
+
+    # A failed write is not repeated, because it may have arrived
+    data.updating = False
+    radio.failures = ["command"]
+    assert await data.start_firmware_update(hass, ble_device, install)
+    assert radio.take_log() == [*LOGIN, "command failed"]
+
+
 @pytest.mark.parametrize(
     ("failure", "recovery"),
     [

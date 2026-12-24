@@ -10,6 +10,8 @@ UUIDS = {
 }
 
 # Device-wide flags in the second value of the status "PRM" array
+# Wi-Fi is connected (1), and so is the manufacturer's server (2)
+SYSTEM_FLAGS_ONLINE = 0x03
 SYSTEM_FLAG_POWER = 0x08
 SYSTEM_FLAG_SCHEDULE = 0x10
 SYSTEM_FLAG_AWAY = 0x40
