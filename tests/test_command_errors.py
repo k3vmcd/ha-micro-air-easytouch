@@ -12,6 +12,8 @@ COMMANDS = [
     ("set_temperature", {"temperature": 70}),
     ("set_hvac_mode", {"hvac_mode": "off"}),
     ("set_fan_mode", {"fan_mode": "low"}),
+    ("turn_off", {}),
+    ("turn_on", {}),
 ]
 
 
