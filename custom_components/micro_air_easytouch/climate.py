@@ -17,7 +17,7 @@ from homeassistant.components.climate import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -513,6 +513,19 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
         """Return available fan modes."""
         return list(self._fan_options)
 
+    def _error(self, translation_key: str) -> HomeAssistantError:
+        """Return an error that names this thermostat."""
+        return HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key=translation_key,
+            translation_placeholders={"address": self._mac_address},
+        )
+
+    async def _async_send(self, ble_device: BLEDevice, message: dict[str, Any]) -> None:
+        """Send a command, and raise if it did not reach the thermostat."""
+        if not await self._data.send_command(self.hass, ble_device, message):
+            raise self._error("command_failed")
+
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature, and the mode if one is given."""
         hvac_mode = kwargs.get(ATTR_HVAC_MODE)
@@ -529,8 +542,7 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
 
         ble_device = async_ble_device_from_address(self.hass, self._mac_address)
         if not ble_device:
-            _LOGGER.error("Could not find BLE device")
-            return
+            raise self._error("not_in_range")
 
         changes = {}
         if hvac_mode is None:
@@ -572,7 +584,7 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
         if "mode" in changes:
             await self._send_mode(ble_device, hvac_mode, message)
         else:
-            await self._data.send_command(self.hass, ble_device, message)
+            await self._async_send(ble_device, message)
 
     async def _send_mode(
         self, ble_device: BLEDevice, hvac_mode: HVACMode, message: dict[str, Any]
@@ -584,9 +596,9 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
             # Now, so that turning on meanwhile does not bring back an older mode
             self._last_hvac_mode = hvac_mode
         try:
-            if await self._data.send_command(self.hass, ble_device, message):
-                # Known now, before the next status confirms it
-                self._state = self._state | {"mode_num": message["Changes"]["mode"]}
+            await self._async_send(ble_device, message)
+            # Known now, before the next status confirms it
+            self._state = self._state | {"mode_num": message["Changes"]["mode"]}
         finally:
             self._pending_modes -= 1
             if not self._pending_modes:
@@ -606,8 +618,7 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
         """Set new target hvac mode."""
         ble_device = async_ble_device_from_address(self.hass, self._mac_address)
         if not ble_device:
-            _LOGGER.error("Could not find BLE device")
-            return
+            raise self._error("not_in_range")
 
         mode = self._easy_mode(hvac_mode)
         if mode is not None:
@@ -643,19 +654,21 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
         """Set new target fan mode."""
         ble_device = async_ble_device_from_address(self.hass, self._mac_address)
         if not ble_device:
-            _LOGGER.error("Could not find BLE device")
-            return
+            raise self._error("not_in_range")
 
         value = self._fan_options.get(fan_mode)
         if value is None:
-            _LOGGER.error("Fan mode %s is not available in this mode", fan_mode)
-            return
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="mode_not_available",
+                translation_placeholders={"mode": fan_mode},
+            )
         _, command_key = FAN_SETTINGS[self._state["mode_num"]]
         message = {
             "Type": "Change",
             "Changes": {"zone": self._zone, command_key: value},
         }
-        await self._data.send_command(self.hass, ble_device, message)
+        await self._async_send(ble_device, message)
 
     async def async_update(self) -> None:
         """Update the entity state on the regular poll cycle."""
