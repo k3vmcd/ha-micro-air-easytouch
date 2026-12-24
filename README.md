@@ -24,6 +24,7 @@ Core:
 
 Additional:
 - Fault sensor per zone, with the fault's name in its `fault` attribute (for example "No AC power" or "Freeze detected")
+- Estimated power and energy per zone for the Energy dashboard, once you enter your equipment's watts (see [Power and energy](#power-and-energy))
 - Reboot button for the thermostat
 - Switches that are disabled until you enable them on the device page, so nobody turns them on by accident:
   - System power, which turns every zone off or back on at once, on units with more than one zone
@@ -95,6 +96,33 @@ Add this repository to HACS as a custom repository:
 Home Assistant creates one climate entity per zone: one for single-zone units, one per zone for multi-zone units.
 
 Allow a few minutes after setup for all entities to populate.
+
+## Power and energy
+
+The thermostat doesn't measure electricity. It only reports what is running, so the power and energy sensors are **estimates**: the watts you enter, multiplied by the running time. They don't exist until you enter a value, because a made-up number would be wrong for most RVs.
+
+1. Go to **Settings > Devices & services > Micro-Air EasyTouch** and select **Configure**. With more than one zone, choose a zone first.
+2. Enter the watts for the equipment you have, and leave the rest empty:
+
+   | Field | Used while | What to enter |
+   |---|---|---|
+   | Cooling | The zone cools or dries | Compressor and fan together |
+   | Heat pump | The heat pump heats | Compressor and fan together |
+   | Electric heat | A heat strip or electric element heats | Element and fan together |
+   | Furnace or Aqua-Hot | Gas, diesel, or hydronic heat runs | Only the electricity, such as the blower and pumps |
+   | Fan on low, Fan on high | The fan runs without heating or cooling | The fan alone |
+
+3. In **Settings > Dashboards > Energy**, add **Zone 0 estimated energy** (or your zone) under the individual devices. Its use then leaves **Untracked consumption**.
+
+To find a value, compare your RV's total power while the equipment runs and while it is off. If you have no meter, use the running watts on the rating label, or its volts multiplied by its running amps.
+
+Good to know:
+- If something runs that you entered no watts for, the power is unknown and no energy is counted for it.
+- The status is read about once a minute. Up to 15 minutes without a reading is filled in from the readings before and after it, for example while the phone app is connected. Longer gaps and the time while Home Assistant is stopped are not counted.
+- Real use changes with the weather, so expect an estimate and not a meter reading. An automatic fan speed can't be seen, and neither can a furnace that assists a heat pump. While electric heat is locked out, the furnace's watts are used.
+- Gas and diesel are not counted.
+- If several zones share one air conditioner, both count it while both run.
+- Air conditioners that aren't connected to an EasyTouch stay in **Untracked consumption**.
 
 ## Services
 

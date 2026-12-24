@@ -3,19 +3,29 @@
 from __future__ import annotations
 
 import logging
+import time
 
-from homeassistant.components.sensor import (SensorDeviceClass, SensorEntity,
-                                             SensorStateClass)
+from homeassistant.components.sensor import (
+    RestoreSensor,
+    SensorDeviceClass,
+    SensorEntity,
+    SensorStateClass,
+)
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfTemperature
+from homeassistant.const import UnitOfEnergy, UnitOfPower, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN
+from .const import CONF_ZONES, DOMAIN
 from .micro_air_easytouch.parser import MicroAirEasyTouchBluetoothDeviceData
+from .power import estimate_power
 
 _LOGGER = logging.getLogger(__name__)
+
+# Energy is not counted between two readings further apart than this, because
+# nobody knows what ran in between
+MAX_READING_GAP_SECONDS = 15 * 60
 
 
 async def async_setup_entry(
@@ -44,6 +54,32 @@ async def async_setup_entry(
     data.register_callback(_add_outdoor_sensor)
     config_entry.async_on_unload(lambda: data.unregister_callback(_add_outdoor_sensor))
     _add_outdoor_sensor()
+
+    estimated: set[str] = set()
+
+    @callback
+    def _add_estimates() -> None:
+        """Add power and energy for zones whose watts the owner entered."""
+        new = set(config_entry.options.get(CONF_ZONES, {})) - estimated
+        estimated.update(new)
+        for zone in sorted(new, key=int):
+            async_add_entities(
+                [
+                    MicroAirEasyTouchPowerSensor(
+                        data, config_entry, mac_address, int(zone)
+                    ),
+                    MicroAirEasyTouchEnergySensor(
+                        data, config_entry, mac_address, int(zone)
+                    ),
+                ]
+            )
+
+    async def _options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
+        """Add sensors without a reload, which would read the thermostat again."""
+        _add_estimates()
+
+    config_entry.async_on_unload(config_entry.add_update_listener(_options_updated))
+    _add_estimates()
 
 
 class MicroAirEasyTouchTemperatureSensor(SensorEntity):
@@ -112,3 +148,152 @@ class MicroAirEasyTouchOutdoorSensor(MicroAirEasyTouchTemperatureSensor):
     def native_value(self) -> float | None:
         """Return the outdoor temperature from shared device state."""
         return self._data.current_state.get("outdoor_temperature")
+
+
+class MicroAirEasyTouchEstimateSensor(SensorEntity):
+    """Base for values estimated from what a zone is running."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _estimate_key: str
+
+    def __init__(
+        self,
+        data: MicroAirEasyTouchBluetoothDeviceData,
+        config_entry: ConfigEntry,
+        mac_address: str,
+        zone: int,
+    ) -> None:
+        """Initialize the sensor."""
+        self._data = data
+        self._config_entry = config_entry
+        self._zone = zone
+        self._attr_unique_id = (
+            f"microaireasytouch_{mac_address}_{self._estimate_key}_zone_{zone}"
+        )
+        self._attr_translation_key = f"zone_{self._estimate_key}"
+        self._attr_translation_placeholders = {"zone": str(zone)}
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, f"MicroAirEasyTouch_{mac_address}")},
+            name=f"EasyTouch {mac_address}",
+            manufacturer="Micro-Air",
+            model="Thermostat",
+        )
+
+    @property
+    def _has_reading(self) -> bool:
+        """Return whether the last status read has this zone."""
+        zones = self._data.current_state.get("zones", {})
+        return self._data.available and bool(zones.get(self._zone))
+
+    @property
+    def _power(self) -> float | None:
+        """Return the watts the zone uses, if known."""
+        if not self._has_reading:
+            return None
+        state = self._data.current_state
+        return estimate_power(
+            state["zones"][self._zone],
+            state.get("system_power"),
+            self._data.zone_configs.get(self._zone, {}).get("fans"),
+            self._config_entry.options.get(CONF_ZONES, {}).get(str(self._zone), {}),
+        )
+
+    @callback
+    def _handle_data_update(self) -> None:
+        """Follow the shared device state."""
+        self.async_write_ha_state()
+
+    async def _handle_options_update(
+        self, hass: HomeAssistant, entry: ConfigEntry
+    ) -> None:
+        """Use the watts the owner just entered."""
+        self.async_write_ha_state()
+
+    async def async_added_to_hass(self) -> None:
+        """Follow the shared device state and the options."""
+        await super().async_added_to_hass()
+        self._data.register_callback(self._handle_data_update)
+        self.async_on_remove(
+            lambda: self._data.unregister_callback(self._handle_data_update)
+        )
+        self.async_on_remove(
+            self._config_entry.add_update_listener(self._handle_options_update)
+        )
+
+
+class MicroAirEasyTouchPowerSensor(MicroAirEasyTouchEstimateSensor):
+    """Estimated power of a zone."""
+
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfPower.WATT
+    _attr_suggested_display_precision = 0
+    _estimate_key = "estimated_power"
+
+    @property
+    def available(self) -> bool:
+        """Return whether the thermostat answered the last status read."""
+        return self._has_reading
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the estimated watts."""
+        return self._power
+
+
+class MicroAirEasyTouchEnergySensor(MicroAirEasyTouchEstimateSensor, RestoreSensor):
+    """Estimated energy of a zone, for the Energy dashboard.
+
+    It stays available while the thermostat does not answer, because the total
+    so far is still right.
+    """
+
+    _attr_device_class = SensorDeviceClass.ENERGY
+    # It starts at 0 again if Home Assistant's stored state is lost
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+    _attr_suggested_display_precision = 2
+    _estimate_key = "estimated_energy"
+    _attr_native_value: float = 0.0
+    _last_reading: tuple[float, float | None] | None = None
+
+    async def async_added_to_hass(self) -> None:
+        """Continue from the total before the restart."""
+        last = await self.async_get_last_sensor_data()
+        if last is not None and isinstance(last.native_value, (int, float)):
+            self._attr_native_value = float(last.native_value)
+        await super().async_added_to_hass()
+        self._count()
+
+    @callback
+    def _count(self) -> None:
+        """Add the energy used since the last reading."""
+        if not self._has_reading or self.hass.is_stopping:
+            # A short gap is filled in by the next reading
+            return
+        now, power = time.monotonic(), self._power
+        if self._last_reading is not None:
+            last_time, last_power = self._last_reading
+            seconds = now - last_time
+            if (
+                power is not None
+                and last_power is not None
+                and seconds <= MAX_READING_GAP_SECONDS
+            ):
+                average = (last_power + power) / 2
+                self._attr_native_value += average * seconds / 3_600_000
+        self._last_reading = (now, power)
+
+    @callback
+    def _handle_data_update(self) -> None:
+        """Count each new reading."""
+        self._count()
+        self.async_write_ha_state()
+
+    async def _handle_options_update(
+        self, hass: HomeAssistant, entry: ConfigEntry
+    ) -> None:
+        """Use the new watts from the last reading on."""
+        if self._last_reading is not None and self._has_reading:
+            self._last_reading = (self._last_reading[0], self._power)

@@ -1,0 +1,360 @@
+"""Estimated power and energy, from what runs and the watts the owner entered."""
+
+from __future__ import annotations
+
+import json
+from unittest.mock import patch
+
+import pytest
+from custom_components.micro_air_easytouch.diagnostics import (
+    async_get_config_entry_diagnostics,
+)
+from custom_components.micro_air_easytouch.power import estimate_power
+from homeassistant.core import State
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import entity_registry as er
+
+try:
+    from pytest_homeassistant.common import mock_restore_cache_with_extra_data
+except ModuleNotFoundError:  # Home Assistant versions before that package
+    from pytest_homeassistant_custom_component.common import (
+        mock_restore_cache_with_extra_data,
+    )
+
+from .conftest import PACKAGE, zone_status
+
+WATTS = {
+    "cooling": 1400.0,
+    "heat_pump": 1300.0,
+    "electric_heat": 1500.0,
+    "furnace": 90.0,
+    "fan_low": 100.0,
+    "fan_high": 200.0,
+}
+COOLING = zone_status(flags=3)
+IDLE = zone_status()
+
+
+@pytest.fixture
+def clock():
+    """Control the time between readings."""
+    with patch(f"{PACKAGE}.sensor.time") as time:
+        time.monotonic.return_value = 1000.0
+        yield time.monotonic
+
+
+@pytest.fixture
+def enter_watts(hass):
+    """Return a function that fills in the options form."""
+
+    async def _enter(entry, watts, zone="0"):
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        if result["step_id"] == "init":
+            result = await hass.config_entries.options.async_configure(
+                result["flow_id"], {"zone": zone}
+            )
+        assert result["step_id"] == "power"
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], watts
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        await hass.async_block_till_done()
+
+    return _enter
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        # Off, idle, cooling, and drying
+        ({"mode": 0, "flags": 0}, 0),
+        ({"mode": 2, "flags": 0}, 0),
+        ({"mode": 2, "flags": 1}, 0),
+        ({"mode": 2, "flags": 2}, 1400),
+        ({"mode": 2, "flags": 3}, 1400),
+        ({"mode": 6, "flags": 3}, 1400),
+        ({"mode": 6, "flags": 0}, 0),
+        # Every heat source, alone and in auto
+        ({"mode": 3, "flags": 5}, 90),
+        ({"mode": 4, "flags": 5}, 90),
+        ({"mode": 13, "flags": 5}, 90),
+        ({"mode": 5, "flags": 5}, 1300),
+        ({"mode": 7, "flags": 5}, 1500),
+        ({"mode": 12, "flags": 5}, 1500),
+        ({"mode": 8, "flags": 37}, 90),
+        ({"mode": 9, "flags": 37}, 1500),
+        ({"mode": 10, "flags": 37}, 1300),
+        ({"mode": 11, "flags": 37}, 90),
+        ({"mode": 11, "flags": 3}, 1400),
+        ({"mode": 4, "flags": 0, "gas_fan": 0}, 0),
+        # The electric source is locked out
+        ({"mode": 10, "flags": 5 | 16}, 90),
+        # The fan alone: off, low, high
+        ({"mode": 1, "fan_only_fan": 0}, 0),
+        ({"mode": 1, "fan_only_fan": 1}, 100),
+        ({"mode": 1, "fan_only_fan": 2}, 200),
+        # A fan that keeps running, and ones that only run while cooling
+        ({"mode": 2, "cool_fan": 1}, 100),
+        ({"mode": 2, "cool_fan": 2}, 200),
+        ({"mode": 2, "cool_fan": 0x41}, 0),
+        ({"mode": 2, "cool_fan": 128}, 0),
+        # A mode from newer firmware
+        ({"mode": 15, "flags": 0}, None),
+        ({"mode": 15, "flags": 5}, None),
+    ],
+)
+async def test_power(
+    hass, thermostat, setup_integration, entity_id, enter_watts, status, expected
+):
+    """The watts follow what the zone runs."""
+    thermostat.status["Z_sts"] = {"0": zone_status(**status)}
+    entry = await setup_integration()
+    await enter_watts(entry, WATTS)
+    state = hass.states.get(entity_id("sensor", "estimated_power_zone_0"))
+    if expected is None:
+        assert state.state == "unknown"
+    else:
+        assert float(state.state) == expected
+
+
+async def test_system_power_off(
+    hass, thermostat, setup_integration, entity_id, enter_watts
+):
+    """Nothing runs while the system is off."""
+    thermostat.status["Z_sts"] = {"0": COOLING}
+    thermostat.status["PRM"][1] = 3
+    entry = await setup_integration()
+    await enter_watts(entry, WATTS)
+    state = hass.states.get(entity_id("sensor", "estimated_power_zone_0"))
+    assert float(state.state) == 0
+
+
+@pytest.mark.parametrize(
+    ("speed", "config", "expected"),
+    [
+        (1, 0x23, 100),
+        (2, 0x23, 150),
+        (3, 0x23, 200),
+        (1, 0x21, 200),
+        # A fixed fan has no setting of its own, so it runs with the heat
+        (2, 0x12, 0),
+    ],
+)
+def test_fan_speeds(speed, config, expected):
+    """Other numbers of speeds lie between low and high."""
+    zone = {"mode_num": 4, "heat_fan_mode_num": speed}
+    fans = [None, None, None, None, config]
+    assert estimate_power(zone, True, fans, WATTS) == expected
+
+
+async def test_missing_watts_are_unknown(
+    hass, thermostat, setup_integration, entity_id, enter_watts, refresh, clock
+):
+    """Nothing is made up for equipment without watts."""
+    thermostat.status["Z_sts"] = {"0": zone_status(mode=4, flags=5)}
+    entry = await setup_integration()
+    await enter_watts(entry, {"cooling": 1400})
+    clock.return_value += 60
+    await refresh(entry)
+    power = entity_id("sensor", "estimated_power_zone_0")
+    energy = entity_id("sensor", "estimated_energy_zone_0")
+    assert hass.states.get(power).state == "unknown"
+    assert float(hass.states.get(energy).state) == 0
+
+
+async def test_no_sensors_without_watts(hass, setup_integration):
+    """An update adds nothing for owners who did not enter any watts."""
+    await setup_integration()
+    assert not [e for e in er.async_get(hass).entities if "estimated" in e]
+
+
+async def test_attributes_for_the_energy_dashboard(
+    hass, thermostat, setup_integration, entity_id, enter_watts
+):
+    """The Energy dashboard requires these, and names say it is an estimate."""
+    entry = await setup_integration()
+    await enter_watts(entry, WATTS, "1")
+    power = hass.states.get(entity_id("sensor", "estimated_power_zone_1"))
+    energy = hass.states.get(entity_id("sensor", "estimated_energy_zone_1"))
+    assert power.name.endswith("Zone 1 estimated power")
+    assert power.attributes["device_class"] == "power"
+    assert power.attributes["state_class"] == "measurement"
+    assert power.attributes["unit_of_measurement"] == "W"
+    assert energy.name.endswith("Zone 1 estimated energy")
+    assert energy.attributes["device_class"] == "energy"
+    assert energy.attributes["state_class"] == "total_increasing"
+    assert energy.attributes["unit_of_measurement"] == "kWh"
+
+
+async def test_energy(
+    hass, thermostat, setup_integration, entity_id, enter_watts, refresh, clock
+):
+    """Energy adds up between readings, over short gaps but not long ones."""
+    thermostat.status["Z_sts"] = {"0": COOLING}
+    entry = await setup_integration()
+    await enter_watts(entry, WATTS)
+    energy = entity_id("sensor", "estimated_energy_zone_0")
+
+    def total() -> float:
+        return float(hass.states.get(energy).state)
+
+    assert total() == 0
+    clock.return_value += 600
+    await refresh(entry)
+    assert total() == pytest.approx(1.4 / 6)
+
+    # It stopped somewhere between two readings
+    thermostat.status["Z_sts"] = {"0": IDLE}
+    clock.return_value += 60
+    await refresh(entry)
+    expected = 1.4 / 6 + 0.7 / 60
+    assert total() == pytest.approx(expected)
+    clock.return_value += 600
+    await refresh(entry)
+    assert total() == pytest.approx(expected)
+
+    # The phone app is connected for five minutes while it cools
+    thermostat.status["Z_sts"] = {"0": COOLING}
+    await refresh(entry)
+    status, thermostat.status = thermostat.status, {}
+    clock.return_value += 60
+    await refresh(entry)
+    power = entity_id("sensor", "estimated_power_zone_0")
+    assert hass.states.get(power).state == "unavailable"
+    assert total() == pytest.approx(expected)
+    thermostat.status = status
+    clock.return_value += 240
+    await refresh(entry)
+    expected += 1.4 / 12
+    assert total() == pytest.approx(expected)
+
+    # Out of range for a day
+    clock.return_value += 86400
+    await refresh(entry)
+    assert total() == pytest.approx(expected)
+    clock.return_value += 60
+    await refresh(entry)
+    assert total() == pytest.approx(expected + 1.4 / 60)
+
+
+async def test_energy_continues_after_a_restart(
+    hass, thermostat, setup_integration, entity_id, enter_watts, refresh, clock
+):
+    """The total is restored, also while the thermostat does not answer."""
+    thermostat.status["Z_sts"] = {"0": COOLING}
+    entry = await setup_integration()
+    await enter_watts(entry, WATTS)
+    energy = entity_id("sensor", "estimated_energy_zone_0")
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(energy, "12.5"),
+                {"native_value": 12.5, "native_unit_of_measurement": "kWh"},
+            )
+        ],
+    )
+    status, thermostat.status = thermostat.status, {}
+    clock.return_value += 60
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert float(hass.states.get(energy).state) == 12.5
+
+    thermostat.status = status
+    await refresh(entry)
+    assert float(hass.states.get(energy).state) == 12.5
+    clock.return_value += 60
+    await refresh(entry)
+    assert float(hass.states.get(energy).state) == pytest.approx(12.5 + 1.4 / 60)
+
+
+async def test_changed_watts_apply_without_bluetooth(
+    hass, thermostat, setup_integration, entity_id, enter_watts, refresh, clock
+):
+    """New watts are used at once, and do not read the thermostat again."""
+    thermostat.status["Z_sts"] = {"0": COOLING}
+    entry = await setup_integration()
+    sent = len(thermostat.sent)
+    await enter_watts(entry, {"cooling": 1000})
+    await enter_watts(entry, {"cooling": 2000})
+    assert len(thermostat.sent) == sent
+    power = entity_id("sensor", "estimated_power_zone_0")
+    assert float(hass.states.get(power).state) == 2000
+
+    clock.return_value += 360
+    await refresh(entry)
+    energy = entity_id("sensor", "estimated_energy_zone_0")
+    assert float(hass.states.get(energy).state) == pytest.approx(0.2)
+
+
+async def test_sensors_send_nothing(hass, thermostat, setup_integration, enter_watts):
+    """Setup sends the same commands with the sensors as without them."""
+
+    def commands() -> list[dict]:
+        return [{k: v for k, v in c.items() if k != "TM"} for c in thermostat.sent]
+
+    entry = await setup_integration()
+    without = commands()
+    await enter_watts(entry, WATTS)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    thermostat.sent.clear()
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert commands() == without
+
+
+async def test_form(hass, thermostat, setup_integration, enter_watts):
+    """It asks about each zone's own equipment, and keeps the other zones."""
+    # Off, fan, cool, furnace, and dry
+    cooling_only = 0b1010111
+    thermostat.configs = {
+        0: {"MAV": cooling_only, "FA": [0] * 16},
+        1: {"MAV": 0b111, "FA": [0] * 16},
+    }
+    entry = await setup_integration()
+    await enter_watts(entry, {"cooling": 1400, "furnace": 90}, "0")
+    await enter_watts(entry, {"cooling": 1200}, "1")
+    assert entry.options == {
+        "zones": {"0": {"cooling": 1400, "furnace": 90}, "1": {"cooling": 1200}}
+    }
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["step_id"] == "init"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"zone": "0"}
+    )
+    fields = {
+        str(key): (key.description or {}).get("suggested_value")
+        for key in result["data_schema"].schema
+    }
+    assert fields == {
+        "cooling": 1400,
+        "furnace": 90,
+        "fan_low": None,
+        "fan_high": None,
+    }
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert entry.options == {"zones": {"1": {"cooling": 1200}}}
+
+
+async def test_form_before_any_reading(hass, thermostat, setup_integration):
+    """The form needs to know the zones."""
+    thermostat.status = {}
+    entry = await setup_integration()
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "zones_unknown"
+
+
+async def test_diagnostics(hass, setup_integration, enter_watts):
+    """The entered watts help to explain an estimate."""
+    entry = await setup_integration()
+    await enter_watts(entry, {"cooling": 1400})
+    with patch(f"{PACKAGE}.diagnostics.async_last_service_info", return_value=None):
+        diagnostics = await async_get_config_entry_diagnostics(hass, entry)
+    assert diagnostics["watts"] == {"0": {"cooling": 1400}}
+    assert json.dumps(diagnostics)

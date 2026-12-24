@@ -24,6 +24,40 @@
       "already_configured": "This thermostat is already set up."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Power and energy estimates",
+        "description": "Each zone has its own watts, because each has its own equipment.",
+        "data": {
+          "zone": "Zone"
+        }
+      },
+      "power": {
+        "title": "Power estimates for zone {zone}",
+        "description": "The thermostat reports what is running, but it doesn't measure electricity. Enter how many watts your equipment uses, and Home Assistant estimates the zone's power and energy from its running time.\n\nTo measure a value, compare your RV's total power while the equipment runs and while it is off. Otherwise, use the running watts on its rating label. Leave a field empty if you don't have that equipment or don't know its watts.",
+        "data": {
+          "cooling": "Cooling",
+          "heat_pump": "Heat pump",
+          "electric_heat": "Electric heat",
+          "furnace": "Furnace or Aqua-Hot",
+          "fan_low": "Fan on low",
+          "fan_high": "Fan on high"
+        },
+        "data_description": {
+          "cooling": "The compressor and its fan together, in Cool, Dry, and Auto.",
+          "heat_pump": "The compressor and its fan together while the heat pump heats.",
+          "electric_heat": "The heat strip or other electric heating element, with its fan.",
+          "furnace": "Only the electricity, such as the blower and pumps. Gas and diesel are not counted.",
+          "fan_low": "The fan alone, while nothing heats or cools.",
+          "fan_high": "The fan alone, while nothing heats or cools. Also used for a fan with one speed."
+        }
+      }
+    },
+    "abort": {
+      "zones_unknown": "Home Assistant hasn't read this thermostat's zones yet. Try again once the thermostat is available."
+    }
+  },
   "entity": {
     "binary_sensor": {
       "zone_fault": {
@@ -50,6 +84,12 @@
       },
       "current_temperature": {
         "name": "Current Temperature"
+      },
+      "zone_estimated_power": {
+        "name": "Zone {zone} estimated power"
+      },
+      "zone_estimated_energy": {
+        "name": "Zone {zone} estimated energy"
       }
     },
     "switch": {

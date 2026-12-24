@@ -8,7 +8,7 @@ from homeassistant.components.bluetooth import async_last_service_info
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
-from .const import DOMAIN
+from .const import CONF_ZONES, DOMAIN
 
 # The parts of the raw status that are known to hold nothing private. Anything
 # else is listed by name and type only, because firmware can add fields.
@@ -48,6 +48,7 @@ async def async_get_config_entry_diagnostics(
             if data and data._last_status_time > 0
             else None
         ),
+        "watts": entry.options.get(CONF_ZONES, {}),
         "status": _redact(status, SAFE_STATUS_KEYS),
         "zone_configs": {
             zone: _redact(config["reply"], SAFE_CONFIG_KEYS)
