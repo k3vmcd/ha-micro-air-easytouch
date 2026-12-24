@@ -14,6 +14,9 @@ SYSTEM_FLAG_POWER = 0x08
 SYSTEM_FLAG_SCHEDULE = 0x10
 SYSTEM_FLAG_AWAY = 0x40
 
+# Zone flag in the last value of "Z_sts": the electric heat source can't be used
+FLAG_ELECTRIC_HEAT_LOCKOUT = 0x10
+
 # Map EasyTouch modes to Home Assistant HVAC modes
 HA_MODE_TO_EASY_MODE = {
     HVACMode.OFF: 0,

@@ -24,6 +24,61 @@
       "already_configured": "This thermostat is already set up."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Power and energy estimates",
+        "description": "Choose the zone to estimate power and energy for.",
+        "data": {
+          "zone": "Zone"
+        }
+      },
+      "profile": {
+        "title": "Air conditioner in zone {zone}",
+        "description": "Choose your air conditioner to fill in its watts. The thermostat only reports what is running, so Home Assistant needs them to estimate power and energy.",
+        "data": {
+          "profile": "Model"
+        },
+        "data_description": {
+          "profile": "The model number is on the rating label, often under the ceiling cover. If yours isn't listed, choose the last option."
+        }
+      },
+      "power": {
+        "title": "Watts for zone {zone}",
+        "description": "Check the values and select **Submit**. For a listed model, cooling with the fan on high is a published rating, and the others are estimated from the fan's rated amps.\n\nTo be more exact, enter how much your RV's total power rises in each case. Leave empty what you don't have. If you measured yours, submit them, and then open this page again to [share them]({share_url}) with other owners.",
+        "data": {
+          "cooling": "Cooling, fan on high",
+          "cooling_low": "Cooling, fan on low",
+          "heat_pump": "Heat pump, fan on high",
+          "heat_pump_low": "Heat pump, fan on low",
+          "electric_heat": "Electric heat, fan on high",
+          "electric_heat_low": "Electric heat, fan on low",
+          "furnace": "Furnace or Aqua-Hot",
+          "fan_high": "Fan alone, on high",
+          "fan_low": "Fan alone, on low"
+        },
+        "data_description": {
+          "cooling": "The compressor and the fan together.",
+          "cooling_low": "The compressor and the fan together. If empty, it is worked out from the other values.",
+          "heat_pump_low": "If empty, it is worked out from the other values.",
+          "electric_heat_low": "If empty, it is worked out from the other values.",
+          "furnace": "Only the electricity, such as the blower and pumps. Gas and diesel are not counted.",
+          "fan_high": "While nothing heats or cools. Also used for a fan with one speed.",
+          "fan_low": "While nothing heats or cools."
+        }
+      }
+    },
+    "abort": {
+      "zones_unknown": "Home Assistant hasn't read this thermostat's zones yet. Try again once the thermostat is available."
+    }
+  },
+  "selector": {
+    "profile": {
+      "options": {
+        "other": "Another model, or my own values"
+      }
+    }
+  },
   "entity": {
     "binary_sensor": {
       "zone_fault": {
@@ -50,6 +105,12 @@
       },
       "current_temperature": {
         "name": "Current Temperature"
+      },
+      "zone_estimated_power": {
+        "name": "Zone {zone} estimated power"
+      },
+      "zone_estimated_energy": {
+        "name": "Zone {zone} estimated energy"
       }
     },
     "switch": {

@@ -24,6 +24,7 @@ Core:
 
 Additional:
 - Fault sensor per zone, with the fault's name in its `fault` attribute (for example "No AC power" or "Freeze detected")
+- Estimated power and energy per zone for the Energy dashboard, once you choose your air conditioner or enter its watts (see [Power and energy](#power-and-energy))
 - Reboot button for the thermostat
 - Switches that are disabled until you enable them on the device page, so nobody turns them on by accident:
   - System power, which turns every zone off or back on at once, on units with more than one zone
@@ -95,6 +96,40 @@ Add this repository to HACS as a custom repository:
 Home Assistant creates one climate entity per zone: one for single-zone units, one per zone for multi-zone units.
 
 Allow a few minutes after setup for all entities to populate.
+
+## Power and energy
+
+The thermostat doesn't measure electricity. It only reports what is running, so the power and energy sensors are **estimates**: the watts of your equipment, multiplied by its running time. They don't exist until you set them up:
+
+1. Go to **Settings > Devices & services > Micro-Air EasyTouch** and select **Configure**. With more than one zone, choose a zone first.
+2. Choose your air conditioner. Its watts are filled in, and you can change them. If it isn't listed, choose **Another model, or my own values**.
+3. Add the watts of your furnace or Aqua-Hot if you have one, and select **Submit**.
+4. In **Settings > Dashboards > Energy**, add **Zone 0 estimated energy** (or your zone) under the individual devices. Its use then leaves **Untracked consumption**.
+
+| Listed model | Cooling, fan on high | Cooling, fan on low | Fan alone, on high | Fan alone, on low |
+|---|---|---|---|---|
+| Coleman-Mach 15 PowerSaver, 15,000 BTU (38209, 48209) | 1341 W | 1261 W | 330 W | 250 W |
+| Coleman-Mach 15, 15,000 BTU (48204) | 1690 W | 1610 W | 390 W | 310 W |
+| Coleman-Mach 3 PowerSaver, 13,500 BTU (48208) | 1190 W | 1110 W | 330 W | 250 W |
+| Coleman-Mach 3 Plus, 13,500 BTU (48203) | 1650 W | 1570 W | 390 W | 310 W |
+| Coleman-Mach 1 PowerSaver, 11,000 BTU (48207) | 1080 W | 1000 W | 330 W | 250 W |
+
+Cooling with the fan on high is the published rating at 95 °F outdoors. On low, the difference between the two fan values is taken off. Coleman-Mach publishes no watts for the fan alone, so those are estimated from the rated amps in its Mach 15, Mach 3 Plus, and Mach 15 PowerSaver data sheets. The other two PowerSaver models are assumed to have the same fan as the Mach 15 PowerSaver. [profiles.py](custom_components/micro_air_easytouch/profiles.py) names every source.
+
+**Your own values are better.** Enter how much your RV's total power rises for the fan alone and for cooling, each with the fan on high and on low. Then [share them](https://github.com/k3vmcd/ha-micro-air-easytouch/issues/new?template=4_power_profile.yml), so that other owners can choose your model. The link on the watts page fills in the values you saved.
+
+How the fan counts:
+- Cooling, a heat pump, and a heat strip each have a value with the fan on high and one with it on low. If you leave the low one empty, the difference between the two fan values is taken off the high one. Speeds in between are worked out from both.
+- A fan that keeps running between cycles counts as the fan alone. A cycled or automatic fan counts as off between cycles.
+- The thermostat doesn't report the speed of an automatic fan, or of the fan while drying, so those count as high.
+
+Good to know:
+- If something runs that you entered no watts for, the power is unknown and no energy is counted for it.
+- The status is read about once a minute. Up to 15 minutes without a reading is filled in from the readings before and after it, for example while the phone app is connected. Longer gaps and the time while Home Assistant is stopped are not counted.
+- An air conditioner uses more in hot weather than in mild weather, so expect an estimate and not a meter reading.
+- For a furnace or Aqua-Hot, enter only its electricity, such as the blower and pumps. Gas and diesel are not counted. A furnace that assists a heat pump isn't seen, and while electric heat is locked out, the furnace's watts are used.
+- If several zones share one air conditioner, both count it while both run.
+- Air conditioners that aren't connected to an EasyTouch stay in **Untracked consumption**.
 
 ## Services
 
