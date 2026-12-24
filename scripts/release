@@ -4,6 +4,9 @@
 #   scripts/release            the next release, such as 0.4.0 after 0.3.0
 #   scripts/release beta       a pre-release of it: 0.4.0b1, then 0.4.0b2
 #   scripts/release 0.4.1      this version
+#
+# Full releases come from main. Any other branch can only have a pre-release,
+# which counts on from the last one, whichever branch that came from.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -29,7 +32,12 @@ if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(b[0-9]+)?$ ]]; then
   echo "\"$version\" is not a version like 0.4.0 or 0.4.0b1" >&2
   exit 2
 fi
-echo "Preparing $version"
+branch=${GITHUB_REF_NAME:-$(git branch --show-current)}
+if [[ $branch != main && $version != *b* ]]; then
+  echo "::error::$version is a full release, which must come from main. For $branch, choose the pre-release." >&2
+  exit 1
+fi
+echo "Preparing $version from $branch"
 tag="v$version"
 if gh release view "$tag" >/dev/null 2>&1; then
   echo "$tag already has a release or a draft. Choose the next version." >&2
@@ -39,7 +47,11 @@ fi
 manifest=custom_components/micro_air_easytouch/manifest.json
 if [ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
   # An earlier run stopped between the tag and the draft
-  git fetch --quiet --depth 1 origin "refs/tags/$tag"
+  git fetch --quiet --depth 2 origin "refs/tags/$tag"
+  if [ "$(git rev-parse FETCH_HEAD^)" != "$(git rev-parse HEAD)" ]; then
+    echo "::error::The tag $tag already exists with other code. Delete the tag, and then run this again." >&2
+    exit 1
+  fi
   if ! git show "FETCH_HEAD:$manifest" | grep -q "\"version\": \"$version\""; then
     echo "$tag exists, but its manifest has another version." >&2
     exit 1
@@ -58,6 +70,10 @@ fi
 options=(--draft --verify-tag --title "$tag" --generate-notes)
 if [[ $version == *b* ]]; then
   options+=(--prerelease)
+fi
+if [ "$branch" != main ]; then
+  # GitHub puts this above the generated notes, which list merged changes only
+  options+=(--notes "**For testing:** this version comes from the branch \`$branch\`, and [its changes](https://github.com/$GITHUB_REPOSITORY/compare/main...$tag) are not in main yet.")
 fi
 # List what changed since the last full release. GitHub can't find it by itself,
 # because the tagged commits are not on main.
