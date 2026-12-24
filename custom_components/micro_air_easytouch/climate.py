@@ -239,7 +239,7 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
 
     def _remember_hvac_mode(self) -> None:
         """Keep the last mode other than off, also while system power is off."""
-        if self._zone_mode != HVACMode.OFF:
+        if not self._pending_modes and self._zone_mode != HVACMode.OFF:
             self._last_hvac_mode = self._zone_mode
 
     @property
@@ -291,13 +291,16 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
             )
             if full_data:
                 # Get zone-specific data
-                if self._zone in full_data.get("zones", {}):
-                    self._state = full_data["zones"][self._zone]
+                zones = full_data.get("zones", {})
+                if self._zone in zones:
+                    self._state = zones[self._zone]
                 else:
                     # Fall back to root level data (backward compatibility)
                     self._state = full_data
-                self._remember_hvac_mode()
-                self._remember_heat_source()
+                if self._zone in zones or not zones:
+                    # Otherwise the root level data is another zone's
+                    self._remember_hvac_mode()
+                    self._remember_heat_source()
                 self._attr_available = True
                 _LOGGER.debug("State fetched for zone %s: %s", self._zone, self._state)
                 # Last, because a command can run meanwhile and outdate this status
@@ -577,11 +580,13 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
         """Send a command that changes the mode, and keep track of it meanwhile."""
         self._pending_hvac_mode = hvac_mode
         self._pending_modes += 1
+        if hvac_mode != HVACMode.OFF:
+            # Now, so that turning on meanwhile does not bring back an older mode
+            self._last_hvac_mode = hvac_mode
         try:
             if await self._data.send_command(self.hass, ble_device, message):
                 # Known now, before the next status confirms it
                 self._state = self._state | {"mode_num": message["Changes"]["mode"]}
-                self._remember_hvac_mode()
         finally:
             self._pending_modes -= 1
             if not self._pending_modes:
@@ -589,7 +594,7 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
 
     async def async_turn_on(self) -> None:
         """Return to the mode the zone had before it was turned off."""
-        if self._last_hvac_mode is None:
+        if self._last_hvac_mode not in self.hvac_modes:
             # Home Assistant would pick heat first, which nobody asked for
             raise ServiceValidationError(
                 translation_domain=DOMAIN,

@@ -1,10 +1,12 @@
 """Climate entities can be turned off, and back on in the mode they had."""
 
+import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.core import State
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers.entity_component import async_update_entity
 
 try:
     from pytest_homeassistant.common import mock_restore_cache_with_extra_data
@@ -13,7 +15,7 @@ except ModuleNotFoundError:  # Home Assistant versions before that package
         mock_restore_cache_with_extra_data,
     )
 
-from .conftest import PACKAGE, zone_status
+from .conftest import DOMAIN, PACKAGE, zone_status
 
 
 async def _call(hass, service, entity_id, **data):
@@ -105,3 +107,60 @@ async def test_turning_on_uses_the_heat_source(
     await setup_integration()
     await _call(hass, "turn_on", state.entity_id)
     assert thermostat.changes[-1]["mode"] == 5
+
+
+async def test_turning_on_while_another_mode_is_pending(
+    hass, thermostat, setup_integration, entity_id
+):
+    """The newest chosen mode counts, even if it is still on its way."""
+    thermostat.status["Z_sts"]["0"] = zone_status(mode=4)
+    await setup_integration()
+    zone = entity_id("climate", "climate_zone_0")
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    data = hass.data[DOMAIN][entry.entry_id]["data"]
+    calls = []
+    entity = f"{PACKAGE}.climate.MicroAirEasyTouchClimate"
+    with patch(f"{entity}._async_fetch_state", AsyncMock()):
+        async with data.lock:
+            for service, extra in (
+                ("set_hvac_mode", {"hvac_mode": "cool"}),
+                ("turn_off", {}),
+                ("turn_on", {}),
+            ):
+                call = _call(hass, service, zone, **extra)
+                calls.append(hass.async_create_task(call))
+                await asyncio.sleep(0.01)
+                # A status read before the commands still has the old mode
+                data._notify_callbacks()
+        await asyncio.gather(*calls)
+    assert [change["mode"] for change in thermostat.changes] == [2, 0, 2]
+
+
+async def test_mode_of_another_zone_is_not_used(
+    hass, thermostat, setup_integration, entity_id
+):
+    """A status without this zone does not change the mode it returns to."""
+    thermostat.status["Z_sts"]["0"] = zone_status(mode=4)
+    await setup_integration()
+    zone = entity_id("climate", "climate_zone_1")
+    del thermostat.status["Z_sts"]["1"]
+    await _call(hass, "turn_off", zone)
+    await async_update_entity(hass, zone)
+    await _call(hass, "turn_on", zone)
+    assert [change["mode"] for change in thermostat.changes] == [0, 2]
+
+
+async def test_mode_the_zone_lacks_is_not_restored(
+    hass, thermostat, setup_integration, entity_id
+):
+    """A saved mode that the zone does not support is not sent."""
+    thermostat.configs = {
+        0: {"MAV": 0b11, "SPL": [60, 90, 40, 85], "MA": [0] * 16, "FA": [0] * 16}
+    }
+    thermostat.status["Z_sts"]["0"] = zone_status(mode=0)
+    state = State("climate.easytouch_zone_0_zone_0", "off")
+    mock_restore_cache_with_extra_data(hass, [(state, {"last_hvac_mode": "cool"})])
+    await setup_integration()
+    with pytest.raises(ServiceValidationError, match="Choose a mode"):
+        await _call(hass, "turn_on", state.entity_id)
+    assert thermostat.changes == []
