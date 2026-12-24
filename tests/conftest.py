@@ -105,7 +105,11 @@ def _enable_custom_integrations(enable_custom_integrations) -> None:
 def thermostat() -> Iterator[FakeThermostat]:
     """Replace the Bluetooth layer with a fake thermostat."""
     fake = FakeThermostat()
-    client = MagicMock(is_connected=True, disconnect=AsyncMock())
+    client = MagicMock(
+        is_connected=True,
+        disconnect=AsyncMock(),
+        read_gatt_char=AsyncMock(return_value=b"Matched"),
+    )
     with ExitStack() as stack:
         for method, replacement in (
             ("_connect_to_device", AsyncMock(return_value=client)),
@@ -115,7 +119,7 @@ def thermostat() -> Iterator[FakeThermostat]:
             ("_read_gatt_with_retry", AsyncMock(side_effect=fake.read)),
         ):
             stack.enter_context(patch(f"{PARSER}.{method}", replacement))
-        for name in ("button", "climate", "coordinator", "services", "switch"):
+        for name in ("button", "climate", "config_flow", "coordinator", "services", "switch"):
             try:
                 module = importlib.import_module(f"{PACKAGE}.{name}")
             except ModuleNotFoundError:

@@ -144,6 +144,8 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         self._max_delay = 6.0
         self._notification_task = None
         self._ble_device = None
+        # Whether a connection was made since the last status read began
+        self.reached = False
         # Whether the last attempt to read the status succeeded
         self.available = False
         self.current_state: dict = {}
@@ -422,6 +424,7 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                 max_attempts=self.max_connect_attempts,
                 timeout=20.0,
             )
+            self.reached = True
             if not self._client.services:
                 await asyncio.sleep(2)
             if not self._client.services:
@@ -554,6 +557,49 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         )
         return None
 
+    async def check_login(self, ble_device: BLEDevice) -> bool | None:
+        """Ask the thermostat whether it accepts the password.
+
+        After the password is written, reading the same characteristic returns
+        the verdict. The result is None when the answer is not a known one, so
+        that a thermostat is never refused only because it answers differently.
+        Raises BleakError or TimeoutError when the thermostat can't be asked,
+        which says nothing about the password.
+        """
+        async with self.lock:
+            self._ble_device = ble_device
+            try:
+                if self._client and self._client.is_connected:
+                    await self._client.disconnect()
+                self._client = None
+                client = await self._connect_to_device(ble_device)
+                if not client:
+                    raise BleakError("The thermostat has no services")
+                self._client = client
+                if not await self.authenticate(self._password):
+                    raise BleakError("The password could not be sent")
+                try:
+                    answer = await self._client.read_gatt_char(UUIDS["passwordCmd"])
+                except BleakError:
+                    if not self._client.is_connected:
+                        raise
+                    _LOGGER.debug("The answer to the password can't be read")
+                    return None
+            finally:
+                client, self._client = self._client, None
+                try:
+                    if client and client.is_connected:
+                        await client.disconnect()
+                except Exception as e:  # noqa: BLE001
+                    _LOGGER.debug("Error disconnecting: %s", str(e))
+        if b"Matched" in answer:
+            return True
+        if b"Invalid" in answer:
+            return False
+        # Not logged, because it could be the password itself
+        _LOGGER.debug("Unknown answer to the password, %d bytes", len(answer))
+        return None
+
     async def async_disconnect(self) -> None:
         """Close the connection that reading a status leaves open."""
         async with self.lock:
@@ -634,6 +680,7 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                     time.monotonic() - self._last_status_time,
                 )
                 return self.current_state
+            self.reached = False
             try:
                 message = {
                     "Type": "Get Status",

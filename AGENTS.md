@@ -29,7 +29,7 @@ The connection code in `parser.py` was worked out on a real thermostat, and smal
 - `PRM[1]` holds system-wide flags: 8 is power, 16 is schedule, and 64 is away.
 - `Get Config` answers what one zone supports: `MAV` has a bit for each mode, `SPL` holds the lowest and highest cooling and heating setpoints, and `FA` holds the fan choices by mode. It is read once.
 - Modes: 0 off, 1 fan, 2 cool, 3 heat, 4 furnace, 5 heat pump, 6 dry, 7 heat strip, 8 auto, 9 auto with heat strip, 10 auto with heat pump, 11 auto with furnace, 12 electric, 13 gas.
-- The thermostat doesn't report a wrong password. It just doesn't answer.
+- After the password is written, reading the same characteristic returns whether it matched. The app looks for "Matched" or "Invalid" in the answer. `check_login` in `parser.py` does the same, and only when a thermostat is added, when it is asked for a new password, or after a status read failed. Only "Invalid" may be shown as a wrong password. A failed connection or an unknown answer never may.
 - Firmware can add fields. Unknown modes and missing values must not raise an error or show as Off.
 
 These come from observing the thermostat and its app. The simulated thermostat in `tests/conftest.py` repeats the same understanding, so passing tests show that nothing changed, not that something new works on a real unit.
