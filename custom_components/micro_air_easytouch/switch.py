@@ -8,7 +8,6 @@ from typing import Any
 
 from homeassistant.components.bluetooth import async_ble_device_from_address
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
@@ -16,12 +15,16 @@ from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
+from .coordinator import (
+    MicroAirEasyTouchConfigEntry,
+    MicroAirEasyTouchCoordinator,
+    MicroAirEasyTouchEntity,
+)
 from .micro_air_easytouch.const import (
     SYSTEM_FLAG_AWAY,
     SYSTEM_FLAG_POWER,
     SYSTEM_FLAG_SCHEDULE,
 )
-from .micro_air_easytouch.parser import MicroAirEasyTouchBluetoothDeviceData
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -65,15 +68,13 @@ SWITCHES = (
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: MicroAirEasyTouchConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up the switches this thermostat supports."""
-    data: MicroAirEasyTouchBluetoothDeviceData = hass.data[DOMAIN][
-        config_entry.entry_id
-    ]["data"]
-    mac_address = config_entry.unique_id
-    assert mac_address is not None
+    coordinator = config_entry.runtime_data
+    data = coordinator.thermostat
+    mac_address = coordinator.address
     added: set[str] = set()
 
     @callback
@@ -90,16 +91,15 @@ async def async_setup_entry(
         if new:
             added.update(description.key for description in new)
             async_add_entities(
-                MicroAirEasyTouchSwitch(data, mac_address, description)
+                MicroAirEasyTouchSwitch(coordinator, mac_address, description)
                 for description in new
             )
 
-    data.register_callback(_add_supported)
-    config_entry.async_on_unload(lambda: data.unregister_callback(_add_supported))
+    config_entry.async_on_unload(coordinator.async_add_listener(_add_supported))
     _add_supported()
 
 
-class MicroAirEasyTouchSwitch(SwitchEntity):
+class MicroAirEasyTouchSwitch(MicroAirEasyTouchEntity, SwitchEntity):
     """A system-wide on/off setting of the thermostat.
 
     Disabled until someone enables it, because a switch turned on by accident
@@ -109,17 +109,16 @@ class MicroAirEasyTouchSwitch(SwitchEntity):
     entity_description: MicroAirEasyTouchSwitchDescription
     _attr_entity_registry_enabled_default = False
     _attr_has_entity_name = True
-    _attr_should_poll = False
 
     def __init__(
         self,
-        data: MicroAirEasyTouchBluetoothDeviceData,
+        coordinator: MicroAirEasyTouchCoordinator,
         mac_address: str,
         description: MicroAirEasyTouchSwitchDescription,
     ) -> None:
         """Initialize the switch."""
+        super().__init__(coordinator)
         self.entity_description = description
-        self._data = data
         self._mac_address = mac_address
         self._attr_unique_id = f"microaireasytouch_{mac_address}_{description.key}"
         self._attr_device_info = DeviceInfo(
@@ -129,13 +128,8 @@ class MicroAirEasyTouchSwitch(SwitchEntity):
             model="Thermostat",
         )
 
-    @property
-    def available(self) -> bool:
-        """Return whether the thermostat answered the last status read."""
-        return self._data.available
-
     @callback
-    def _handle_data_update(self) -> None:
+    def _handle_coordinator_update(self) -> None:
         """Read this switch's flag from the shared device state."""
         flags = self._data.current_state.get("system_flags")
         self._attr_is_on = (
@@ -145,12 +139,8 @@ class MicroAirEasyTouchSwitch(SwitchEntity):
 
     async def async_added_to_hass(self) -> None:
         """Follow the shared device state."""
-        self._data.register_callback(self._handle_data_update)
-        self._handle_data_update()
-
-    async def async_will_remove_from_hass(self) -> None:
-        """Stop following the shared device state."""
-        self._data.unregister_callback(self._handle_data_update)
+        await super().async_added_to_hass()
+        self._handle_coordinator_update()
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the setting on."""
@@ -185,6 +175,6 @@ class MicroAirEasyTouchSwitch(SwitchEntity):
             # A setpoint sent before the next poll must not undo this
             state["system_power"] = on
             # Every zone shows as off, or in its own mode again, right away
-            self._data._notify_callbacks()
+            self.coordinator.async_update_listeners()
         self._attr_is_on = on
         self.async_write_ha_state()

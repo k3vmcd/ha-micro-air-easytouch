@@ -643,7 +643,7 @@ async def test_stops_connecting(
     radio.connect_error = error
     radio.failures = ["connect"] * 100
     (entry,) = hass.config_entries.async_entries(DOMAIN)
-    data = hass.data[DOMAIN][entry.entry_id]["data"]
+    data = entry.runtime_data.thermostat
     device = bluetooth.async_ble_device_from_address(hass, MAC)
     assert not await data.send_command(hass, device, {"Type": "Change"})
     assert radio.take_log() == ["connect failed"] * attempts

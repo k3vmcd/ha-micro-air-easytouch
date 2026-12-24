@@ -72,9 +72,9 @@ async def test_unavailable_while_thermostat_does_not_answer(
     assert hass.states.get(entity).state == "61"
 
     # Out of Bluetooth range
-    climate = "custom_components.micro_air_easytouch.climate"
+    coordinator = "custom_components.micro_air_easytouch.coordinator"
     zone = hass.states.async_entity_ids("climate")[0]
-    with patch(f"{climate}.async_ble_device_from_address", return_value=None):
+    with patch(f"{coordinator}.async_ble_device_from_address", return_value=None):
         await async_update_entity(hass, zone)
         await hass.async_block_till_done()
     assert hass.states.get(entity).state == "unavailable"

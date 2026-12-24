@@ -140,6 +140,7 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         self._password = password
         self._email = email
         self._client = None
+        self.max_connect_attempts = MAX_CONNECT_ATTEMPTS
         self._max_delay = 6.0
         self._notification_task = None
         self._ble_device = None
@@ -164,7 +165,7 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
 
         It is also invoked when the thermostat stops answering, see `available`.
         Callbacks are called synchronously from within the HA event loop each
-        time the climate platform successfully decrypts a new device state.
+        time the coordinator successfully decrypts a new device state.
         Use async_write_ha_state() inside the callback to push updates to HA.
         """
         self._update_callbacks.append(callback)
@@ -418,7 +419,7 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                 ble_device.address,
                 # This already retries. Don't add another retry around it, because
                 # the two multiply while the lock keeps everything else waiting.
-                max_attempts=MAX_CONNECT_ATTEMPTS,
+                max_attempts=self.max_connect_attempts,
                 timeout=20.0,
             )
             if not self._client.services:
@@ -553,6 +554,16 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         )
         return None
 
+    async def async_disconnect(self) -> None:
+        """Close the connection that reading a status leaves open."""
+        async with self.lock:
+            client, self._client = self._client, None
+            try:
+                if client and client.is_connected:
+                    await client.disconnect()
+            except Exception as e:  # noqa: BLE001
+                _LOGGER.debug("Error disconnecting: %s", str(e))
+
     async def reboot_device(self, hass, ble_device: BLEDevice) -> bool:
         """Reboot the device, serialized against other BLE transactions."""
         async with self.lock:
@@ -598,22 +609,6 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                 _LOGGER.debug("Error disconnecting after reboot: %s", str(e))
             self._client = None
             self._ble_device = None
-
-    async def get_available_zones(self, hass, ble_device: BLEDevice) -> list[int]:
-        """Get available zones from the device by querying its status."""
-        try:
-            decrypted_data = await self.get_zone_status(hass, ble_device, 0)
-            if decrypted_data:
-                zones = decrypted_data.get("available_zones", [0])
-                _LOGGER.info("Detected %d zones: %s", len(zones), zones)
-                return zones
-            _LOGGER.warning(
-                "Failed to get zone status from device, defaulting to zone 0"
-            )
-            return [0]  # Default to zone 0 if detection fails
-        except Exception as e:
-            _LOGGER.error("Failed to get available zones: %s", str(e))
-            return [0]  # Default to zone 0 if detection fails
 
     async def get_zone_status(
         self, hass, ble_device: BLEDevice, zone: int, max_age: float = 0.0

@@ -62,7 +62,7 @@ async def test_zone_configs(hass, thermostat, setup_integration) -> None:
 async def test_diagnostics_without_status(hass, setup_integration) -> None:
     """A thermostat that never answered still gives a download."""
     entry = await setup_integration()
-    data = hass.data["micro_air_easytouch"][entry.entry_id]["data"]
+    data = entry.runtime_data.thermostat
     data.current_state = {}
     data._last_status_time = 0.0
 

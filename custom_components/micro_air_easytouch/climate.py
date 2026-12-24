@@ -14,7 +14,6 @@ from homeassistant.components.climate import (
     HVACAction,
     HVACMode,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -24,6 +23,11 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoredExtraData, RestoreEntity
 
 from .const import DOMAIN
+from .coordinator import (
+    MicroAirEasyTouchConfigEntry,
+    MicroAirEasyTouchCoordinator,
+    MicroAirEasyTouchEntity,
+)
 from .micro_air_easytouch.const import (
     EASY_MODE_TO_HA_MODE,
     HA_MODE_TO_EASY_MODE,
@@ -38,14 +42,8 @@ from .micro_air_easytouch.fan import (
     fan_mode_name,
     fan_options,
 )
-from .micro_air_easytouch.parser import MicroAirEasyTouchBluetoothDeviceData
 
 _LOGGER = logging.getLogger(__name__)
-
-# Reuse device state fetched within this window (by any zone entity) instead
-# of opening another BLE connection. Must be shorter than the entity poll
-# interval so a regular poll cycle still refreshes the state exactly once.
-STATE_MAX_AGE_SECONDS = 25.0
 
 
 def _use_legacy_identity(hass: HomeAssistant, mac_address: str, zone: int) -> bool:
@@ -69,73 +67,29 @@ def _use_legacy_identity(hass: HomeAssistant, mac_address: str, zone: int) -> bo
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: MicroAirEasyTouchConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up MicroAirEasyTouch climate platform."""
-    data = hass.data[DOMAIN][config_entry.entry_id]["data"]
-    mac_address = config_entry.unique_id
-
-    # Get BLE device to probe for available zones
-    ble_device = async_ble_device_from_address(hass, mac_address)
-    if not ble_device:
-        _LOGGER.error("Could not find BLE device to detect zones: %s", mac_address)
-        # Fall back to a single entity if device not found
-        async_add_entities(
-            [
-                MicroAirEasyTouchClimate(
-                    data,
-                    mac_address,
-                    0,
-                    use_legacy_identity=_use_legacy_identity(hass, mac_address, 0),
-                )
-            ]
-        )
-        return
-
-    # Probe device for available zones
-    try:
-        available_zones = await data.get_available_zones(hass, ble_device)
-        await data.fetch_zone_configs(hass, ble_device)
-        _LOGGER.info("Detected zones for device %s: %s", mac_address, available_zones)
-        if len(available_zones) <= 1:
+    """Add a climate entity for every zone in the first status."""
+    coordinator = config_entry.runtime_data
+    mac_address = coordinator.address
+    zones = coordinator.thermostat.current_state["available_zones"]
+    _LOGGER.info("Detected zones for device %s: %s", mac_address, zones)
+    async_add_entities(
+        MicroAirEasyTouchClimate(
+            coordinator,
+            zone,
             # Single-zone device: keep whichever entity identity is already
             # registered (pre-0.3.0 legacy or experimental multi-zone build)
             # so existing Home Assistant configurations keep working.
-            zone = available_zones[0] if available_zones else 0
-            async_add_entities(
-                [
-                    MicroAirEasyTouchClimate(
-                        data,
-                        mac_address,
-                        zone,
-                        use_legacy_identity=_use_legacy_identity(
-                            hass, mac_address, zone
-                        ),
-                    )
-                ]
-            )
-        else:
-            async_add_entities(
-                MicroAirEasyTouchClimate(data, mac_address, zone)
-                for zone in available_zones
-            )
-    except Exception as e:
-        _LOGGER.error("Failed to detect zones for device %s: %s", mac_address, str(e))
-        # Fall back to a single entity if detection fails
-        async_add_entities(
-            [
-                MicroAirEasyTouchClimate(
-                    data,
-                    mac_address,
-                    0,
-                    use_legacy_identity=_use_legacy_identity(hass, mac_address, 0),
-                )
-            ]
+            use_legacy_identity=len(zones) == 1
+            and _use_legacy_identity(hass, mac_address, zone),
         )
+        for zone in zones
+    )
 
 
-class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
+class MicroAirEasyTouchClimate(MicroAirEasyTouchEntity, ClimateEntity, RestoreEntity):
     """Representation of MicroAirEasyTouch Climate."""
 
     _attr_has_entity_name = True
@@ -149,7 +103,6 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
         | ClimateEntityFeature.TURN_OFF
     )
     _attr_temperature_unit = UnitOfTemperature.FAHRENHEIT
-    _attr_should_poll = True
 
     # Map HVAC modes to icons
     _HVAC_MODE_ICONS = {
@@ -163,14 +116,13 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
 
     def __init__(
         self,
-        data: MicroAirEasyTouchBluetoothDeviceData,
-        mac_address: str,
+        coordinator: MicroAirEasyTouchCoordinator,
         zone: int,
         use_legacy_identity: bool = False,
     ) -> None:
         """Initialize the climate."""
-        self._data = data
-        self._mac_address = mac_address
+        super().__init__(coordinator)
+        self._mac_address = mac_address = coordinator.address
         self._zone = zone
         if use_legacy_identity:
             # Preserve the pre-0.3.0 (single zone) unique_id, name and
@@ -196,6 +148,7 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
                 via_device=(DOMAIN, f"MicroAirEasyTouch_{mac_address}"),
             )
         self._state = {}
+        self._last_status: dict | None = None
         # The mode to return to when the zone is turned on
         self._last_hvac_mode: HVACMode | None = None
         # The heat source to use the next time the zone is set to heat or auto
@@ -214,28 +167,37 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
         """Return the entity icon."""
         return self._HVAC_MODE_ICONS.get(self.hvac_mode, "mdi:thermostat")
 
+    @property
+    def available(self) -> bool:
+        """Return whether the last status read had this zone."""
+        return self._attr_available
+
     @callback
-    def _handle_data_update(self) -> None:
+    def _handle_coordinator_update(self) -> None:
         """Refresh this zone's state when the shared device state changes.
 
-        Called whenever any zone entity (or the initial zone probe)
-        successfully fetches full device status, or finds that the thermostat
-        does not answer, so every zone stays in sync from a single BLE
-        transaction.
+        One status covers every zone, so they all stay in sync from a single
+        BLE transaction.
         """
+        self._read_status()
+        self.async_write_ha_state()
+
+    def _read_status(self) -> None:
+        """Take this zone from the shared status, if there is a new one."""
         if not self._data.available:
             self._attr_available = False
-            self.schedule_update_ha_state()
             return
-        full_data = self._data.current_state
-        if self._zone in full_data.get("zones", {}):
-            self._state = full_data["zones"][self._zone]
-            self._remember_hvac_mode()
-            self._remember_heat_source()
-            self._attr_available = True
-        if full_data:
-            # System power can change even if this zone is missing
-            self.schedule_update_ha_state()
+        status = self._data.current_state
+        if self._zone not in status.get("zones", {}):
+            return
+        self._attr_available = True
+        if status is self._last_status:
+            # A command sent since then can have made it outdated
+            return
+        self._last_status = status
+        self._state = status["zones"][self._zone]
+        self._remember_hvac_mode()
+        self._remember_heat_source()
 
     def _remember_hvac_mode(self) -> None:
         """Keep the last mode other than off, also while system power is off."""
@@ -253,7 +215,8 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
         )
 
     async def async_added_to_hass(self) -> None:
-        """Register callback for shared device state updates."""
+        """Follow the shared device state, starting with the first status."""
+        await super().async_added_to_hass()
         if last_data := await self.async_get_last_extra_data():
             mode = last_data.as_dict().get("last_hvac_mode")
             if mode in HA_MODE_TO_EASY_MODE:
@@ -261,58 +224,7 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
             source = last_data.as_dict().get("heat_source")
             if source in HEAT_SOURCES:
                 self._heat_source = source
-        self._data.register_callback(self._handle_data_update)
-        # Apply any state already fetched during zone detection
-        self._handle_data_update()
-
-    async def async_will_remove_from_hass(self) -> None:
-        """Unregister callback when entity is removed."""
-        self._data.unregister_callback(self._handle_data_update)
-
-    async def _async_fetch_state(self) -> None:
-        """Fetch the current state from the device.
-
-        On any failure (device not currently visible to the scanner, GATT
-        timeout, etc.) the previous self._state is kept as-is and only
-        _attr_available is flipped, so a transient miss shows as
-        "unavailable" instead of resetting the thermostat to hvac_mode=off.
-        """
-        ble_device = async_ble_device_from_address(self.hass, self._mac_address)
-        if not ble_device:
-            _LOGGER.debug("BLE device not currently visible: %s", self._mac_address)
-            self._data.mark_unavailable()
-            self._attr_available = False
-            self.async_write_ha_state()
-            return
-
-        try:
-            full_data = await self._data.get_zone_status(
-                self.hass, ble_device, self._zone, max_age=STATE_MAX_AGE_SECONDS
-            )
-            if full_data:
-                # Get zone-specific data
-                zones = full_data.get("zones", {})
-                if self._zone in zones:
-                    self._state = zones[self._zone]
-                else:
-                    # Fall back to root level data (backward compatibility)
-                    self._state = full_data
-                if self._zone in zones or not zones:
-                    # Otherwise the root level data is another zone's
-                    self._remember_hvac_mode()
-                    self._remember_heat_source()
-                self._attr_available = True
-                _LOGGER.debug("State fetched for zone %s: %s", self._zone, self._state)
-                # Last, because a command can run meanwhile and outdate this status
-                await self._data.fetch_zone_configs(self.hass, ble_device)
-            else:
-                _LOGGER.debug("Failed to fetch status for zone %s", self._zone)
-                self._attr_available = False
-            self.async_write_ha_state()
-        except Exception as e:
-            _LOGGER.error("Failed to fetch state for zone %s: %s", self._zone, str(e))
-            self._attr_available = False
-            self.async_write_ha_state()
+        self._read_status()
 
     @property
     def current_temperature(self) -> float | None:
@@ -585,6 +497,7 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
             await self._send_mode(ble_device, hvac_mode, message)
         else:
             await self._async_send(ble_device, message)
+        await self.coordinator.async_refresh_zone(self._zone)
 
     async def _send_mode(
         self, ble_device: BLEDevice, hvac_mode: HVACMode, message: dict[str, Any]
@@ -597,6 +510,11 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
             self._last_hvac_mode = hvac_mode
         try:
             await self._async_send(ble_device, message)
+        except HomeAssistantError:
+            # Nothing changed, so the last status is right again
+            self._last_status = None
+            raise
+        else:
             # Known now, before the next status confirms it
             self._state = self._state | {"mode_num": message["Changes"]["mode"]}
         finally:
@@ -632,6 +550,7 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
             changes["mode"] = mode
             message = {"Type": "Change", "Changes": changes}
             await self._send_mode(ble_device, hvac_mode, message)
+        await self.coordinator.async_refresh_zone(self._zone)
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Choose the heat source, and switch to it if the zone uses one now."""
@@ -669,8 +588,4 @@ class MicroAirEasyTouchClimate(ClimateEntity, RestoreEntity):
             "Changes": {"zone": self._zone, command_key: value},
         }
         await self._async_send(ble_device, message)
-
-    async def async_update(self) -> None:
-        """Update the entity state on the regular poll cycle."""
-        _LOGGER.debug("Updating state for zone %s", self._zone)
-        await self._async_fetch_state()
+        await self.coordinator.async_refresh_zone(self._zone)
