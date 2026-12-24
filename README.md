@@ -179,6 +179,8 @@ The same checks run on every pull request, and weekly against new Home Assistant
 
 To release, run [Prepare a release](https://github.com/k3vmcd/ha-micro-air-easytouch/actions/workflows/release.yaml), and then check and publish the draft it creates. It chooses the version: 0.4.0 after 0.3.0, or 0.4.0b1 for a pre-release. Type a version only to use another one, such as 0.4.1 for a small fix.
 
+To test a branch before merging it, update it from main, choose it under "Use workflow from", and choose the pre-release. Its notes name the branch. Full releases come only from main.
+
 ## Support
 
 - Questions: [GitHub Discussions](https://github.com/k3vmcd/ha-micro-air-easytouch/discussions)
