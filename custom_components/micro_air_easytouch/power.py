@@ -79,8 +79,7 @@ def estimate_power(
 ) -> float | None:
     """Return the watts a zone uses now, or None if that is not known.
 
-    What runs is decided the same way as the climate entity's HVAC action. The
-    watts for heating and cooling include the fan.
+    What runs is decided the same way as the climate entity's HVAC action.
     """
     mode = zone.get("mode_num")
     if system_power is False or mode == MODE_OFF:
@@ -90,37 +89,32 @@ def estimate_power(
         if load and zone.get("current_mode_num", 0) & FLAG_ELECTRIC_HEAT_LOCKOUT:
             # The zone heats without the electric source it is set to
             load = CONF_FURNACE
-        return watts.get(load)
-    if zone.get("cooling"):
-        return watts.get(CONF_COOLING)
-    if mode not in EASY_MODE_TO_HA_MODE:
+    elif zone.get("cooling"):
+        load = CONF_COOLING
+    elif mode in EASY_MODE_TO_HA_MODE:
+        return _fan_alone(zone, mode, fans, watts)
+    else:
         return None
-    return _fan_power(zone, mode, fans, watts)
+    total = watts.get(load)
+    if total is None or load == CONF_FURNACE:
+        # A furnace has its own blower
+        return total
+    return max(0.0, total - _slower_fan_saving(zone, mode, fans, watts))
 
 
-def _fan_power(
-    zone: Mapping[str, Any],
-    mode: int,
-    fans: list[int | None] | None,
-    watts: Mapping[str, float],
+def _fan(
+    zone: Mapping[str, Any], mode: int, fans: list[int | None] | None
+) -> tuple[int | None, int, int]:
+    """Return the fan's setting, what it can do, and its top speed in this mode."""
+    config = (fans[mode] if fans and mode < len(fans) else None) or 0
+    setting = zone.get(FAN_SETTINGS[mode][0]) if mode in FAN_SETTINGS else None
+    return setting, config, config & SPEED_MASK or 2
+
+
+def _speed_power(
+    speed: int, top_speed: int, watts: Mapping[str, float]
 ) -> float | None:
-    """Return the watts of a fan that runs without heating or cooling."""
-    if mode not in FAN_SETTINGS:
-        return 0.0
-    setting = zone.get(FAN_SETTINGS[mode][0])
-    if setting is None:
-        return None
-    config = fans[mode] if fans and mode < len(fans) else None
-    top_speed = (config or 0) & SPEED_MASK or 2
-    speed = setting & SPEED_MASK
-    if mode == MODE_FAN_ONLY:
-        if setting & FAN_AUTO:
-            speed = top_speed
-    elif setting & (FAN_CYCLED | FAN_AUTO) or (config or 0) & CONFIG_FIXED:
-        # This fan only runs together with heating or cooling
-        return 0.0
-    if not speed:
-        return 0.0
+    """Return the watts of the fan at a speed."""
     low, high = watts.get(CONF_FAN_LOW), watts.get(CONF_FAN_HIGH)
     if speed >= top_speed:
         return high
@@ -129,3 +123,44 @@ def _fan_power(
     if low is None or high is None:
         return None
     return low + (high - low) * (speed - 1) / (top_speed - 1)
+
+
+def _slower_fan_saving(
+    zone: Mapping[str, Any],
+    mode: int,
+    fans: list[int | None] | None,
+    watts: Mapping[str, float],
+) -> float:
+    """Return how much less than on high the fan uses while heating or cooling.
+
+    An automatic speed is not reported, and neither is the speed while drying,
+    so both count as high.
+    """
+    setting, _, top_speed = _fan(zone, mode, fans)
+    if setting is None or setting & FAN_AUTO or not setting & SPEED_MASK:
+        return 0.0
+    power = _speed_power(setting & SPEED_MASK, top_speed, watts)
+    high = watts.get(CONF_FAN_HIGH)
+    return 0.0 if power is None or high is None else high - power
+
+
+def _fan_alone(
+    zone: Mapping[str, Any],
+    mode: int,
+    fans: list[int | None] | None,
+    watts: Mapping[str, float],
+) -> float | None:
+    """Return the watts of a fan that runs without heating or cooling."""
+    if mode not in FAN_SETTINGS:
+        return 0.0
+    setting, config, top_speed = _fan(zone, mode, fans)
+    if setting is None:
+        return None
+    speed = setting & SPEED_MASK
+    if mode == MODE_FAN_ONLY:
+        if setting & FAN_AUTO:
+            speed = top_speed
+    elif setting & (FAN_CYCLED | FAN_AUTO) or config & CONFIG_FIXED:
+        # This fan only runs together with heating or cooling
+        return 0.0
+    return _speed_power(speed, top_speed, watts) if speed else 0.0

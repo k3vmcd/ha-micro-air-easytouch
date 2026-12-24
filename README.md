@@ -24,7 +24,7 @@ Core:
 
 Additional:
 - Fault sensor per zone, with the fault's name in its `fault` attribute (for example "No AC power" or "Freeze detected")
-- Estimated power and energy per zone for the Energy dashboard, once you enter your equipment's watts (see [Power and energy](#power-and-energy))
+- Estimated power and energy per zone for the Energy dashboard, once you choose your air conditioner or enter its watts (see [Power and energy](#power-and-energy))
 - Reboot button for the thermostat
 - Switches that are disabled until you enable them on the device page, so nobody turns them on by accident:
   - System power, which turns every zone off or back on at once, on units with more than one zone
@@ -99,28 +99,35 @@ Allow a few minutes after setup for all entities to populate.
 
 ## Power and energy
 
-The thermostat doesn't measure electricity. It only reports what is running, so the power and energy sensors are **estimates**: the watts you enter, multiplied by the running time. They don't exist until you enter a value, because a made-up number would be wrong for most RVs.
+The thermostat doesn't measure electricity. It only reports what is running, so the power and energy sensors are **estimates**: the watts of your equipment, multiplied by its running time. They don't exist until you set them up:
 
 1. Go to **Settings > Devices & services > Micro-Air EasyTouch** and select **Configure**. With more than one zone, choose a zone first.
-2. Enter the watts for the equipment you have, and leave the rest empty:
+2. Choose your air conditioner. Its watts are filled in, and you can change them. If it isn't listed, choose **Another model, or my own values**.
+3. Add the watts of your furnace or Aqua-Hot if you have one, and select **Submit**.
+4. In **Settings > Dashboards > Energy**, add **Zone 0 estimated energy** (or your zone) under the individual devices. Its use then leaves **Untracked consumption**.
 
-   | Field | Used while | What to enter |
-   |---|---|---|
-   | Cooling | The zone cools or dries | Compressor and fan together |
-   | Heat pump | The heat pump heats | Compressor and fan together |
-   | Electric heat | A heat strip or electric element heats | Element and fan together |
-   | Furnace or Aqua-Hot | Gas, diesel, or hydronic heat runs | Only the electricity, such as the blower and pumps |
-   | Fan on low, Fan on high | The fan runs without heating or cooling | The fan alone |
+| Listed model | Cooling, fan on high | Fan alone, low and high |
+|---|---|---|
+| Coleman-Mach 15 PowerSaver, 15,000 BTU (38209, 48209) | 1341 W | 310 W and 390 W |
+| Coleman-Mach 15, 15,000 BTU (48204) | 1690 W | 310 W and 390 W |
+| Coleman-Mach 3 PowerSaver, 13,500 BTU (48208) | 1190 W | 310 W and 390 W |
+| Coleman-Mach 3 Plus, 13,500 BTU (48203) | 1650 W | 310 W and 390 W |
+| Coleman-Mach 1 PowerSaver, 11,000 BTU (48207) | 1080 W | 310 W and 390 W |
 
-3. In **Settings > Dashboards > Energy**, add **Zone 0 estimated energy** (or your zone) under the individual devices. Its use then leaves **Untracked consumption**.
+Cooling is the published rating at 95 °F outdoors. Coleman-Mach publishes no watts for the fan alone, so those are estimated from the rated amps of the Mach 15 and Mach 3 Plus fan, and are probably a little high. [profiles.py](custom_components/micro_air_easytouch/profiles.py) names every source.
 
-To find a value, compare your RV's total power while the equipment runs and while it is off. If you have no meter, use the running watts on the rating label, or its volts multiplied by its running amps.
+**Your own values are better.** Enter how much your RV's total power rises when the fan starts, and when it cools with the fan on high. Then [share them](https://github.com/k3vmcd/ha-micro-air-easytouch/issues/new?template=4_power_profile.yml), so that other owners can choose your model. The link on the watts page fills in the values you saved.
+
+How the fan counts:
+- While cooling, or heating with a heat pump or heat strip, a fan on low takes the difference between the two fan values off the total.
+- A fan that keeps running between cycles counts as the fan alone. A cycled or automatic fan counts as off between cycles.
+- The thermostat doesn't report the speed of an automatic fan, or of the fan while drying, so those count as high.
 
 Good to know:
 - If something runs that you entered no watts for, the power is unknown and no energy is counted for it.
 - The status is read about once a minute. Up to 15 minutes without a reading is filled in from the readings before and after it, for example while the phone app is connected. Longer gaps and the time while Home Assistant is stopped are not counted.
-- Real use changes with the weather, so expect an estimate and not a meter reading. An automatic fan speed can't be seen, and neither can a furnace that assists a heat pump. While electric heat is locked out, the furnace's watts are used.
-- Gas and diesel are not counted.
+- An air conditioner uses more in hot weather than in mild weather, so expect an estimate and not a meter reading.
+- For a furnace or Aqua-Hot, enter only its electricity, such as the blower and pumps. Gas and diesel are not counted. A furnace that assists a heat pump isn't seen, and while electric heat is locked out, the furnace's watts are used.
 - If several zones share one air conditioner, both count it while both run.
 - Air conditioners that aren't connected to an EasyTouch stay in **Untracked consumption**.
 

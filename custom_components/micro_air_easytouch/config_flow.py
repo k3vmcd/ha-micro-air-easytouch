@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlencode
 
 import voluptuous as vol
 
@@ -26,14 +27,19 @@ from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
 )
 
 from .micro_air_easytouch.parser import MicroAirEasyTouchBluetoothDeviceData  # Corrected import
-from .const import CONF_ZONES, DOMAIN
+from .const import CONF_PROFILE, CONF_ZONES, DOMAIN, PROFILE_OTHER
 from .power import possible_loads
+from .profiles import PROFILES
 
 CONF_ZONE = "zone"
 
@@ -46,6 +52,24 @@ LOGIN_SCHEMA = vol.Schema(
     }
 )
 
+SHARE_URL = "https://github.com/k3vmcd/ha-micro-air-easytouch/issues/new"
+PROFILE_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_PROFILE): SelectSelector(
+            SelectSelectorConfig(
+                options=[
+                    *(
+                        SelectOptionDict(value=key, label=profile.name)
+                        for key, profile in PROFILES.items()
+                    ),
+                    SelectOptionDict(value=PROFILE_OTHER, label="Another model"),
+                ],
+                mode=SelectSelectorMode.DROPDOWN,
+                translation_key=CONF_PROFILE,
+            )
+        )
+    }
+)
 WATTS_SELECTOR = NumberSelector(
     NumberSelectorConfig(
         min=0,
@@ -153,6 +177,7 @@ class MicroAirEasyTouchOptionsFlow(OptionsFlow):
         # Home Assistant only provides self.config_entry from 2024.12
         self._entry = config_entry
         self._zone = ""
+        self._profile = PROFILE_OTHER
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -160,7 +185,7 @@ class MicroAirEasyTouchOptionsFlow(OptionsFlow):
         """Choose a zone, when there is more than one."""
         if user_input is not None:
             self._zone = user_input[CONF_ZONE]
-            return await self.async_step_power()
+            return await self.async_step_profile()
 
         zones = {int(zone) for zone in self._entry.options.get(CONF_ZONES, {})}
         if device := self._device:
@@ -170,7 +195,7 @@ class MicroAirEasyTouchOptionsFlow(OptionsFlow):
         names = {str(zone): f"Zone {zone}" for zone in sorted(zones)}
         if len(names) == 1:
             self._zone = next(iter(names))
-            return await self.async_step_power()
+            return await self.async_step_profile()
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema({vol.Required(CONF_ZONE): vol.In(names)}),
@@ -182,30 +207,59 @@ class MicroAirEasyTouchOptionsFlow(OptionsFlow):
         entries = self.hass.data.get(DOMAIN, {})
         return entries.get(self._entry.entry_id, {}).get("data")
 
+    @property
+    def _saved(self) -> dict[str, Any]:
+        """Return what was entered for the zone before."""
+        return self._entry.options.get(CONF_ZONES, {}).get(self._zone, {})
+
+    async def async_step_profile(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose the air conditioner, to fill in its watts."""
+        if user_input is not None:
+            self._profile = user_input[CONF_PROFILE]
+            return await self.async_step_power()
+
+        suggested = {}
+        if self._saved:
+            suggested[CONF_PROFILE] = self._saved.get(CONF_PROFILE, PROFILE_OTHER)
+        return self.async_show_form(
+            step_id="profile",
+            data_schema=self.add_suggested_values_to_schema(PROFILE_SCHEMA, suggested),
+            description_placeholders={"zone": self._zone},
+        )
+
     async def async_step_power(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Ask for the watts of what the zone can run."""
-        zones = dict(self._entry.options.get(CONF_ZONES, {}))
+        """Check or enter the watts of what the zone can run."""
         if user_input is not None:
+            zones = dict(self._entry.options.get(CONF_ZONES, {}))
             zones.pop(self._zone, None)
             if user_input:
-                zones[self._zone] = user_input
+                zones[self._zone] = {CONF_PROFILE: self._profile, **user_input}
             return self.async_create_entry(
                 data={**self._entry.options, CONF_ZONES: zones}
             )
 
+        watts = {k: v for k, v in self._saved.items() if k != CONF_PROFILE}
+        if self._profile != self._saved.get(CONF_PROFILE, PROFILE_OTHER):
+            # Another air conditioner. Only its own values are replaced, so that
+            # the furnace stays.
+            profile = PROFILES.get(self._profile)
+            watts |= profile.watts if profile else {}
         config = self._device.zone_configs.get(int(self._zone)) if self._device else None
-        schema = vol.Schema(
-            {
-                vol.Optional(load): WATTS_SELECTOR
-                for load in possible_loads((config or {}).get("modes"))
-            }
-        )
+        loads = possible_loads((config or {}).get("modes"))
+        shared = {load: f"{watts[load]:g}" for load in loads if load in watts}
         return self.async_show_form(
             step_id="power",
             data_schema=self.add_suggested_values_to_schema(
-                schema, zones.get(self._zone, {})
+                vol.Schema({vol.Optional(load): WATTS_SELECTOR for load in loads}),
+                watts,
             ),
-            description_placeholders={"zone": self._zone},
+            description_placeholders={
+                "zone": self._zone,
+                "share_url": f"{SHARE_URL}?"
+                + urlencode({"template": "4_power_profile.yml", **shared}),
+            },
         )

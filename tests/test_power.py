@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
+import yaml
 from custom_components.micro_air_easytouch.diagnostics import (
     async_get_config_entry_diagnostics,
 )
 from custom_components.micro_air_easytouch.power import estimate_power
+from custom_components.micro_air_easytouch.profiles import PROFILES
 from homeassistant.core import State
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
@@ -23,6 +27,7 @@ except ModuleNotFoundError:  # Home Assistant versions before that package
 
 from .conftest import PACKAGE, zone_status
 
+ROOT = Path(__file__).parents[1]
 WATTS = {
     "cooling": 1400.0,
     "heat_pump": 1300.0,
@@ -53,6 +58,10 @@ def enter_watts(hass):
             result = await hass.config_entries.options.async_configure(
                 result["flow_id"], {"zone": zone}
             )
+        assert result["step_id"] == "profile"
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"profile": "other"}
+        )
         assert result["step_id"] == "power"
         result = await hass.config_entries.options.async_configure(
             result["flow_id"], watts
@@ -74,6 +83,16 @@ def enter_watts(hass):
         ({"mode": 2, "flags": 3}, 1400),
         ({"mode": 6, "flags": 3}, 1400),
         ({"mode": 6, "flags": 0}, 0),
+        # The compressor with each fan setting: high, low, cycled, and off
+        ({"mode": 2, "flags": 3, "cool_fan": 2}, 1400),
+        ({"mode": 2, "flags": 3, "cool_fan": 1}, 1300),
+        ({"mode": 2, "flags": 3, "cool_fan": 0x42}, 1400),
+        ({"mode": 2, "flags": 3, "cool_fan": 0x41}, 1300),
+        ({"mode": 2, "flags": 3, "cool_fan": 0}, 1400),
+        ({"mode": 11, "flags": 3, "auto_fan": 1}, 1300),
+        ({"mode": 5, "flags": 5, "electric_fan": 1}, 1200),
+        ({"mode": 7, "flags": 5, "electric_fan": 1}, 1400),
+        ({"mode": 4, "flags": 5, "gas_fan": 2}, 90),
         # Every heat source, alone and in auto
         ({"mode": 3, "flags": 5}, 90),
         ({"mode": 4, "flags": 5}, 90),
@@ -319,26 +338,103 @@ async def test_form(hass, thermostat, setup_integration, enter_watts):
     await enter_watts(entry, {"cooling": 1400, "furnace": 90}, "0")
     await enter_watts(entry, {"cooling": 1200}, "1")
     assert entry.options == {
-        "zones": {"0": {"cooling": 1400, "furnace": 90}, "1": {"cooling": 1200}}
+        "zones": {
+            "0": {"profile": "other", "cooling": 1400, "furnace": 90},
+            "1": {"profile": "other", "cooling": 1200},
+        }
     }
 
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    assert result["step_id"] == "init"
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"zone": "0"}
-    )
-    fields = {
-        str(key): (key.description or {}).get("suggested_value")
-        for key in result["data_schema"].schema
-    }
-    assert fields == {
+    result = await open_form(hass, entry, "0", "other")
+    assert suggested(result) == {
         "cooling": 1400,
         "furnace": 90,
         "fan_low": None,
         "fan_high": None,
     }
     result = await hass.config_entries.options.async_configure(result["flow_id"], {})
-    assert entry.options == {"zones": {"1": {"cooling": 1200}}}
+    assert entry.options == {"zones": {"1": {"profile": "other", "cooling": 1200}}}
+
+
+async def open_form(hass, entry, zone, profile):
+    """Open the watts of a zone, after choosing a profile."""
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    for answer in ({"zone": zone}, {"profile": profile}):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], answer
+        )
+    assert result["step_id"] == "power"
+    return result
+
+
+def suggested(result) -> dict:
+    """Return the values that a form shows."""
+    return {
+        str(key): (key.description or {}).get("suggested_value")
+        for key in result["data_schema"].schema
+    }
+
+
+async def test_profile_fills_in_the_watts(hass, setup_integration, entity_id):
+    """Choosing a model is enough, and keeps what is not part of the model."""
+    entry = await setup_integration()
+    model = "coleman_mach_15_powersaver"
+    result = await open_form(hass, entry, "0", model)
+    values = {k: v for k, v in suggested(result).items() if v is not None}
+    assert values == {"cooling": 1341, "fan_low": 310, "fan_high": 390}
+    await hass.config_entries.options.async_configure(
+        result["flow_id"], values | {"cooling": 1300, "furnace": 90}
+    )
+    await hass.async_block_till_done()
+    assert entry.options["zones"]["0"]["profile"] == model
+    assert hass.states.get(entity_id("sensor", "estimated_power_zone_0"))
+
+    # The owner's own values stay for the same model
+    result = await open_form(hass, entry, "0", model)
+    assert suggested(result)["cooling"] == 1300
+    link = parse_qs(urlsplit(result["description_placeholders"]["share_url"]).query)
+    assert link["cooling"] == ["1300"]
+    assert link["fan_low"] == ["310"]
+
+    result = await open_form(hass, entry, "0", "coleman_mach_3_plus")
+    assert suggested(result)["cooling"] == 1650
+    assert suggested(result)["furnace"] == 90
+
+
+async def test_watts_from_the_first_test_release(hass, setup_integration):
+    """Values saved before there were profiles still show."""
+    entry = await setup_integration()
+    hass.config_entries.async_update_entry(
+        entry, options={"zones": {"0": {"cooling": 1400}}}
+    )
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"zone": "0"}
+    )
+    assert suggested(result) == {"profile": "other"}
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"profile": "other"}
+    )
+    assert suggested(result)["cooling"] == 1400
+
+
+@pytest.mark.parametrize("profile", PROFILES.values(), ids=list(PROFILES))
+def test_profiles_are_complete(profile):
+    """Every profile has plausible watts, a source, and a row in the README."""
+    watts = profile.watts
+    assert 0 < watts["fan_low"] < watts["fan_high"] < watts["cooling"] < 3000
+    assert profile.source.startswith("https://")
+    row = (
+        f"| {profile.name} | {watts['cooling']} W "
+        f"| {watts['fan_low']} W and {watts['fan_high']} W |"
+    )
+    assert row in (ROOT / "README.md").read_text(encoding="utf-8")
+
+
+def test_issue_form_takes_the_values_of_the_link():
+    """GitHub fills in a field when the link uses its id."""
+    form = ROOT / ".github" / "ISSUE_TEMPLATE" / "4_power_profile.yml"
+    fields = {field.get("id") for field in yaml.safe_load(form.read_text())["body"]}
+    assert WATTS.keys() - {"furnace"} <= fields
 
 
 async def test_form_before_any_reading(hass, thermostat, setup_integration):
@@ -356,5 +452,5 @@ async def test_diagnostics(hass, setup_integration, enter_watts):
     await enter_watts(entry, {"cooling": 1400})
     with patch(f"{PACKAGE}.diagnostics.async_last_service_info", return_value=None):
         diagnostics = await async_get_config_entry_diagnostics(hass, entry)
-    assert diagnostics["watts"] == {"0": {"cooling": 1400}}
+    assert diagnostics["watts"] == {"0": {"profile": "other", "cooling": 1400}}
     assert json.dumps(diagnostics)

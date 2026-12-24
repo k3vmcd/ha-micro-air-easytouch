@@ -2,8 +2,11 @@
 
 DOMAIN = "micro_air_easytouch"
 
-# Options: watts for each kind of running, by zone: {"zones": {"0": {"cooling": 1400}}}
+# Options, by zone: {"zones": {"0": {"profile": "other", "cooling": 1400}}}. The
+# other values are watts, and include the fan on high for all but the furnace.
 CONF_ZONES = "zones"
+CONF_PROFILE = "profile"
+PROFILE_OTHER = "other"
 CONF_COOLING = "cooling"
 CONF_HEAT_PUMP = "heat_pump"
 CONF_ELECTRIC_HEAT = "electric_heat"
