@@ -54,6 +54,9 @@ CHARACTERISTICS = {
     "0000ff01-0000-1000-8000-00805f9b34fb": "reply",
 }
 LOGIN = ["connect", ("password", PASSWORD)]
+# How the manufacturer's app checks the password. The exact text of the answer
+# isn't known. The app only looks for "Matched" or "Invalid" in it.
+LOGIN_CHECK = [*LOGIN, "read verdict", "disconnect"]
 
 
 def command(**fields: Any) -> tuple[str, str]:
@@ -96,6 +99,10 @@ class Radio:
         # Set to False to act like firmware that does not know "Get Config"
         self.knows_config = True
         self.config: dict[str, Any] = {}
+        # The only password that is accepted, and what the check then answers
+        self.password = PASSWORD
+        self.matched = b"Matched"
+        self.invalid = b"Invalid"
         self.last_command: dict[str, Any] = {}
         self.log: list[Any] = []
         self.mistakes: list[str] = []
@@ -177,7 +184,8 @@ class RadioClient:
             raise BleakError(f"{name} failed")
         if name == "password":
             self.logged_in = True
-            self.radio.log.append((name, bytes(data).decode()))
+            self.password = bytes(data).decode()
+            self.radio.log.append((name, self.password))
             return
         # The exact text, except for the current time
         text = bytes(data).decode()
@@ -188,9 +196,22 @@ class RadioClient:
         """Return the reply to the last command."""
         if isinstance(characteristic, str):  # Older versions of bleak
             characteristic = self.services.get_characteristic(characteristic)
+        if self.logged_in and characteristic.name == "password":
+            if self.radio.fails("read verdict"):
+                self.is_connected = False
+                self.radio.connection = None
+                raise BleakError("read verdict failed")
+            self.radio.log.append("read verdict")
+            matched = self.password == self.radio.password
+            answer = self.radio.matched if matched else self.radio.invalid
+            if answer is None:
+                raise BleakError("not permitted")
+            return bytearray(answer)
         if not self.logged_in or characteristic.name != "reply":
             self.radio.refuse("read before the password, or in the wrong place")
         self.radio.log.append("read")
+        if self.password != self.radio.password:
+            return bytearray()
         last = self.radio.last_command
         if last["Type"] == "Get Config" and self.radio.knows_config:
             config = {"Zone": last["Zone"]} | self.radio.config
@@ -318,7 +339,7 @@ async def test_unknown_config_request(hass, radio, start) -> None:
 
 
 async def test_adding_a_thermostat(hass, radio) -> None:
-    """Adding a discovered thermostat uses the same exchange, and no other."""
+    """Adding a thermostat checks the login once, and lets go before the status."""
     radio.zones = {"0": zone_status()}
     flow = await hass.config_entries.flow.async_init(
         DOMAIN,
@@ -331,7 +352,11 @@ async def test_adding_a_thermostat(hass, radio) -> None:
         flow["flow_id"], {CONF_USERNAME: "user@example.com", CONF_PASSWORD: PASSWORD}
     )
     await hass.async_block_till_done()
-    assert radio.take_log() == [*status_exchange(), *config_exchange()]
+    assert radio.take_log() == [
+        *LOGIN_CHECK,
+        *status_exchange(),
+        *config_exchange(),
+    ]
 
 
 OFF, FAN, COOL, HEAT, DRY, AUTO = 0, 1, 2, 4, 6, 11

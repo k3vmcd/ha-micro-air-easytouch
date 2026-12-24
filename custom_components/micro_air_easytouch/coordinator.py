@@ -7,10 +7,13 @@ from contextlib import suppress
 from datetime import timedelta
 import logging
 
+from bleak import BLEDevice
+from bleak.exc import BleakError
 from homeassistant.components.bluetooth import async_ble_device_from_address
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import (
     CoordinatorEntity,
     DataUpdateCoordinator,
@@ -66,6 +69,8 @@ class MicroAirEasyTouchCoordinator(DataUpdateCoordinator[dict]):
         self.thermostat.register_callback(self.async_update_listeners)
         self._timeout: int | None = SETUP_TIMEOUT_SECONDS
         self._zone: int | None = None
+        # Whether the login needs a check when the next status read fails
+        self._check_login = True
 
     async def async_config_entry_first_refresh(self) -> None:
         """Read the first status, then allow more time than during setup."""
@@ -96,16 +101,39 @@ class MicroAirEasyTouchCoordinator(DataUpdateCoordinator[dict]):
                 status = await self.thermostat.get_zone_status(
                     self.hass, ble_device, zone, max_age=STATE_MAX_AGE_SECONDS
                 )
+                if not status:
+                    await self._async_check_login(ble_device)
         if not status:
             raise UpdateFailed(
                 f"The thermostat {self.address} did not answer. "
                 "Close the EasyTouch app on every phone"
             )
+        self._check_login = True
         # The thermostat works without these, so they can be read again later
         with suppress(TimeoutError):
             async with asyncio.timeout(self._timeout):
                 await self.thermostat.fetch_zone_configs(self.hass, ble_device)
         return status
+
+    async def _async_check_login(self, ble_device: BLEDevice) -> None:
+        """Find out if a wrong password is why there is no status.
+
+        Raises ConfigEntryAuthFailed, which makes Home Assistant ask for the
+        password, only when the thermostat itself says that it is wrong.
+        """
+        if not self._check_login or not self.thermostat.reached:
+            return
+        try:
+            accepted = await self.thermostat.check_login(ble_device)
+        except (BleakError, TimeoutError) as err:
+            _LOGGER.debug("Could not check the login: %s", err)
+            return
+        if accepted is False:
+            raise ConfigEntryAuthFailed(
+                f"The thermostat {self.address} did not accept the password"
+            )
+        # Something else is wrong. Don't connect again only to hear the same.
+        self._check_login = False
 
     async def async_shutdown(self) -> None:
         """Stop reading, and let go of the thermostat's only connection.

@@ -158,7 +158,10 @@ Pairs well with an automation that updates location from a `device_tracker` or `
 ## Troubleshooting
 
 **Setup finishes, but the thermostat stays unavailable**
-Use the same email and password you use to log in to the Micro-Air mobile app, with the same upper and lower case. There is no separate password for this integration. The thermostat doesn't say when a password is wrong, so also close the app on every phone and check the Bluetooth range. To change the password, delete the thermostat in **Settings > Devices & services** and add it again.
+Use the same email and password you use to log in to the Micro-Air mobile app, with the same upper and lower case. There is no separate password for this integration. Close the app on every phone and check the Bluetooth range. If the thermostat refuses the saved password, Home Assistant asks for a new one in **Settings > Devices & services**.
+
+**"The thermostat did not accept the password"**
+The thermostat itself refused it. If the password is right, for example after you changed it in the app, reset the password in the Bluetooth settings on the thermostat's screen.
 
 **"Invalid auth" during setup**
 Version 0.3.0 and older always show this when you choose **Add Integration**, even with the right password. Update, or set up the thermostat from its discovery notification instead.

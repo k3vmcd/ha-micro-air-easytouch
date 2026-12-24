@@ -1,13 +1,18 @@
 """Config flow for MicroAirEasyTouch integration."""
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Mapping
+import logging
 from typing import Any
 from urllib.parse import urlencode
 
+from bleak.exc import BleakError
 import voluptuous as vol
 
 from homeassistant.components.bluetooth import (
     BluetoothServiceInfoBleak,
+    async_ble_device_from_address,
     async_discovered_service_info,
 )
 from homeassistant.config_entries import (
@@ -42,7 +47,12 @@ from .const import CONF_FURNACE, CONF_PROFILE, CONF_ZONES, DOMAIN, PROFILE_OTHER
 from .power import possible_loads
 from .profiles import PROFILES
 
+_LOGGER = logging.getLogger(__name__)
+
 CONF_ZONE = "zone"
+
+# Connecting is tried several times, which can outlast a person's patience
+LOGIN_TIMEOUT_SECONDS = 60
 
 LOGIN_SCHEMA = vol.Schema(
     {
@@ -124,19 +134,90 @@ class MicroAirEasyTouchConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_password(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Ask for the email and password."""
+        """Ask for the email and password, and check them on the thermostat."""
         assert self._address is not None
         assert self._title is not None
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(
-                title=self._title,
-                data={**user_input, CONF_ADDRESS: self._address},
-            )
+            if error := await self._async_check_login(self._address, user_input):
+                errors["base"] = error
+            else:
+                return self.async_create_entry(
+                    title=self._title,
+                    data={**user_input, CONF_ADDRESS: self._address},
+                )
 
         return self.async_show_form(
             step_id="password",
-            data_schema=LOGIN_SCHEMA,
+            data_schema=self.add_suggested_values_to_schema(LOGIN_SCHEMA, user_input),
             description_placeholders={"name": self._title},
+            errors=errors,
+        )
+
+    async def _async_check_login(
+        self, address: str, login: Mapping[str, Any]
+    ) -> str | None:
+        """Return the error to show for this login, or None to accept it.
+
+        Only the thermostat's own refusal counts as a wrong password. An answer
+        that isn't known is accepted, and setting up the entry then shows
+        whether the thermostat works.
+        """
+        ble_device = async_ble_device_from_address(self.hass, address)
+        if ble_device is None:
+            return "cannot_connect"
+        thermostat = MicroAirEasyTouchBluetoothDeviceData(
+            password=login[CONF_PASSWORD], email=login[CONF_USERNAME]
+        )
+        try:
+            async with asyncio.timeout(LOGIN_TIMEOUT_SECONDS):
+                accepted = await thermostat.check_login(ble_device)
+        except (BleakError, TimeoutError) as err:
+            _LOGGER.debug("Could not check the login: %s", err)
+            return "cannot_connect"
+        except Exception:
+            _LOGGER.exception("Unexpected error while checking the login")
+            return "unknown"
+        return "invalid_auth" if accepted is False else None
+
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Ask for the login again, after the thermostat refused the saved one."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Check the new login, and save it."""
+        # The oldest supported version has no helper for this
+        entry = self.hass.config_entries.async_get_entry(self.context["entry_id"])
+        assert entry is not None
+        assert entry.unique_id is not None
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if entry.state is ConfigEntryState.LOADED:
+                # The thermostat accepts one connection at a time
+                await entry.runtime_data.thermostat.async_disconnect()
+            if error := await self._async_check_login(entry.unique_id, user_input):
+                errors["base"] = error
+            else:
+                # Not async_update_reload_and_abort, which doesn't allow the
+                # update listener that the power sensors use
+                self.hass.config_entries.async_update_entry(
+                    entry, data={**entry.data, **user_input}
+                )
+                self.hass.config_entries.async_schedule_reload(entry.entry_id)
+                return self.async_abort(reason="reauth_successful")
+
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=self.add_suggested_values_to_schema(
+                LOGIN_SCHEMA,
+                user_input or {CONF_USERNAME: entry.data.get(CONF_USERNAME)},
+            ),
+            description_placeholders={"name": entry.title},
+            errors=errors,
         )
 
     async def async_step_user(

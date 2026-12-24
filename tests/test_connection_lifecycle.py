@@ -25,6 +25,7 @@ from homeassistant.util import dt as dt_util
 from .conftest import DOMAIN, MAC, PACKAGE, MockConfigEntry, zone_status
 from .test_bluetooth import (
     LOGIN,
+    LOGIN_CHECK,
     PASSWORD,
     RadioClient,
     config_exchange,
@@ -117,7 +118,7 @@ async def test_setup_without_an_answer_disconnects(
     assert not await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.SETUP_RETRY
-    assert radio.take_log() == [*status_exchange(), "disconnect"]
+    assert radio.take_log() == [*status_exchange(), "disconnect", *LOGIN_CHECK]
     assert radio.connection is None
 
 
