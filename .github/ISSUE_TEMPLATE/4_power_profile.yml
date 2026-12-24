@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        If you opened this from Home Assistant, the watts you last saved there are filled in, so check them against what you measured. Only the brand, the model number, and at least one value are needed, so leave empty what you don't know.
+        If you opened this from Home Assistant, any watts you saved for this model are filled in, so check them against what you measured. Only the brand, the model number, and at least one value are needed, so leave empty what you don't know.
   - type: input
     id: brand
     attributes:

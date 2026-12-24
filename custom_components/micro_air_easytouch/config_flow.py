@@ -37,7 +37,7 @@ from homeassistant.helpers.selector import (
 )
 
 from .micro_air_easytouch.parser import MicroAirEasyTouchBluetoothDeviceData  # Corrected import
-from .const import CONF_PROFILE, CONF_ZONES, DOMAIN, PROFILE_OTHER
+from .const import CONF_FURNACE, CONF_PROFILE, CONF_ZONES, DOMAIN, PROFILE_OTHER
 from .power import possible_loads
 from .profiles import PROFILES
 
@@ -250,7 +250,16 @@ class MicroAirEasyTouchOptionsFlow(OptionsFlow):
             watts |= profile.watts if profile else {}
         config = self._device.zone_configs.get(int(self._zone)) if self._device else None
         loads = possible_loads((config or {}).get("modes"))
-        shared = {load: f"{watts[load]:g}" for load in loads if load in watts}
+        shared = {}
+        if self._saved and self._profile == self._saved.get(
+            CONF_PROFILE, PROFILE_OTHER
+        ):
+            # Only what the owner saved, and the furnace isn't part of the profile
+            shared = {
+                load: f"{self._saved[load]:g}"
+                for load in loads
+                if load in self._saved and load != CONF_FURNACE
+            }
         return self.async_show_form(
             step_id="power",
             data_schema=self.add_suggested_values_to_schema(

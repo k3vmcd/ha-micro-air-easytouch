@@ -27,6 +27,7 @@ from .micro_air_easytouch.const import (
 )
 from .micro_air_easytouch.fan import (
     CONFIG_FIXED,
+    CONFIG_OFF,
     FAN_AUTO,
     FAN_CYCLED,
     FAN_SETTINGS,
@@ -119,7 +120,9 @@ def _fan(
     """Return the fan's setting, what it can do, and its top speed in this mode."""
     config = (fans[mode] if fans and mode < len(fans) else None) or 0
     setting = zone.get(FAN_SETTINGS[mode][0]) if mode in FAN_SETTINGS else None
-    return setting, config, config & SPEED_MASK or 2
+    # Off alone means one speed. Without a configuration, there are usually two.
+    top_speed = 1 if config == CONFIG_OFF else config & SPEED_MASK or 2
+    return setting, config, top_speed
 
 
 def _at_speed(

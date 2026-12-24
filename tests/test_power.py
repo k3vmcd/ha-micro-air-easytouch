@@ -156,6 +156,15 @@ def test_cooling_on_low(fan, watts, expected):
     assert estimate_power(zone, True, fans, watts) == expected
 
 
+def test_fan_with_one_speed():
+    """A fan that is only off or on uses the watts for high."""
+    fans = [0, 0x20, 0x20]
+    watts = {"cooling": 1400, "cooling_low": 1250, "fan_high": 200}
+    cooling = {"mode_num": 2, "cooling": True, "cool_fan_mode_num": 1}
+    assert estimate_power(cooling, True, fans, watts) == 1400
+    assert estimate_power({"mode_num": 1, "fan_mode_num": 1}, True, fans, watts) == 200
+
+
 async def test_system_power_off(
     hass, thermostat, setup_integration, entity_id, enter_watts
 ):
@@ -318,15 +327,45 @@ async def test_changed_watts_apply_without_bluetooth(
     entry = await setup_integration()
     sent = len(thermostat.sent)
     await enter_watts(entry, {"cooling": 1000})
+    clock.return_value += 300
     await enter_watts(entry, {"cooling": 2000})
     assert len(thermostat.sent) == sent
     power = entity_id("sensor", "estimated_power_zone_0")
     assert float(hass.states.get(power).state) == 2000
 
-    clock.return_value += 360
+    # Five minutes with the old watts, and one with the new
+    clock.return_value += 60
     await refresh(entry)
     energy = entity_id("sensor", "estimated_energy_zone_0")
-    assert float(hass.states.get(energy).state) == pytest.approx(0.2)
+    expected = 1 / 12 + 2 / 60
+    assert float(hass.states.get(energy).state) == pytest.approx(expected)
+
+    # Watts removed and entered again while the phone app is connected
+    status, thermostat.status = thermostat.status, {}
+    await refresh(entry)
+    await enter_watts(entry, {})
+    clock.return_value += 300
+    await enter_watts(entry, {"cooling": 2000})
+    thermostat.status = status
+    await refresh(entry)
+    assert float(hass.states.get(energy).state) == pytest.approx(expected)
+
+
+async def test_changing_another_zone_keeps_the_count(
+    hass, thermostat, setup_integration, entity_id, enter_watts, refresh, clock
+):
+    """A gap is still filled in when only another zone's watts change."""
+    thermostat.status["Z_sts"] = {"0": COOLING, "1": COOLING}
+    entry = await setup_integration()
+    await enter_watts(entry, {"cooling": 1200})
+    status, thermostat.status = thermostat.status, {}
+    await refresh(entry)
+    await enter_watts(entry, {"cooling": 900}, "1")
+    clock.return_value += 300
+    thermostat.status = status
+    await refresh(entry)
+    energy = entity_id("sensor", "estimated_energy_zone_0")
+    assert float(hass.states.get(energy).state) == pytest.approx(0.1)
 
 
 async def test_sensors_send_nothing(hass, thermostat, setup_integration, enter_watts):
@@ -395,6 +434,11 @@ def suggested(result) -> dict:
     }
 
 
+def shared(result) -> dict:
+    """Return what the link of a form sends."""
+    return parse_qs(urlsplit(result["description_placeholders"]["share_url"]).query)
+
+
 async def test_profile_fills_in_the_watts(hass, setup_integration, entity_id):
     """Choosing a model is enough, and keeps what is not part of the model."""
     entry = await setup_integration()
@@ -417,13 +461,15 @@ async def test_profile_fills_in_the_watts(hass, setup_integration, entity_id):
     # The owner's own values stay for the same model
     result = await open_form(hass, entry, "0", model)
     assert suggested(result)["cooling"] == 1300
-    link = parse_qs(urlsplit(result["description_placeholders"]["share_url"]).query)
+    link = shared(result)
     assert link["cooling"] == ["1300"]
     assert link["fan_low"] == ["250"]
+    assert "furnace" not in link
 
     result = await open_form(hass, entry, "0", "coleman_mach_3_plus")
     assert suggested(result)["cooling"] == 1650
     assert suggested(result)["furnace"] == 90
+    assert shared(result) == {"template": ["4_power_profile.yml"]}
 
 
 async def test_watts_from_the_first_test_release(hass, setup_integration):

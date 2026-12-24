@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+from typing import Any
 
 from homeassistant.components.sensor import (
     RestoreSensor,
@@ -187,6 +188,11 @@ class MicroAirEasyTouchEstimateSensor(SensorEntity):
         return self._data.available and bool(zones.get(self._zone))
 
     @property
+    def _watts(self) -> dict[str, Any]:
+        """Return what the owner entered for the zone."""
+        return self._config_entry.options.get(CONF_ZONES, {}).get(str(self._zone), {})
+
+    @property
     def _power(self) -> float | None:
         """Return the watts the zone uses, if known."""
         if not self._has_reading:
@@ -196,7 +202,7 @@ class MicroAirEasyTouchEstimateSensor(SensorEntity):
             state["zones"][self._zone],
             state.get("system_power"),
             self._data.zone_configs.get(self._zone, {}).get("fans"),
-            self._config_entry.options.get(CONF_ZONES, {}).get(str(self._zone), {}),
+            self._watts,
         )
 
     @callback
@@ -257,6 +263,7 @@ class MicroAirEasyTouchEnergySensor(MicroAirEasyTouchEstimateSensor, RestoreSens
     _estimate_key = "estimated_energy"
     _attr_native_value: float = 0.0
     _last_reading: tuple[float, float | None] | None = None
+    _counted_watts: dict[str, Any] | None = None
 
     async def async_added_to_hass(self) -> None:
         """Continue from the total before the restart."""
@@ -264,6 +271,7 @@ class MicroAirEasyTouchEnergySensor(MicroAirEasyTouchEstimateSensor, RestoreSens
         if last is not None and isinstance(last.native_value, (int, float)):
             self._attr_native_value = float(last.native_value)
         await super().async_added_to_hass()
+        self._counted_watts = self._watts
         self._count()
 
     @callback
@@ -275,15 +283,16 @@ class MicroAirEasyTouchEnergySensor(MicroAirEasyTouchEstimateSensor, RestoreSens
         now, power = time.monotonic(), self._power
         if self._last_reading is not None:
             last_time, last_power = self._last_reading
-            seconds = now - last_time
-            if (
-                power is not None
-                and last_power is not None
-                and seconds <= MAX_READING_GAP_SECONDS
-            ):
-                average = (last_power + power) / 2
-                self._attr_native_value += average * seconds / 3_600_000
+            self._add_energy(now - last_time, last_power, power)
         self._last_reading = (now, power)
+
+    def _add_energy(
+        self, seconds: float, start: float | None, end: float | None
+    ) -> None:
+        """Add the energy between two moments, if the watts at both are known."""
+        if start is None or end is None or seconds > MAX_READING_GAP_SECONDS:
+            return
+        self._attr_native_value += (start + end) / 2 * seconds / 3_600_000
 
     @callback
     def _handle_data_update(self) -> None:
@@ -294,6 +303,12 @@ class MicroAirEasyTouchEnergySensor(MicroAirEasyTouchEstimateSensor, RestoreSens
     async def _handle_options_update(
         self, hass: HomeAssistant, entry: ConfigEntry
     ) -> None:
-        """Use the new watts from the last reading on."""
-        if self._last_reading is not None and self._has_reading:
-            self._last_reading = (self._last_reading[0], self._power)
+        """Count with the old watts until now, and with the new ones from now on."""
+        if self._watts != self._counted_watts:
+            self._counted_watts = self._watts
+            last, self._last_reading = self._last_reading, None
+            if self._has_reading:
+                now = time.monotonic()
+                if last is not None:
+                    self._add_energy(now - last[0], last[1], last[1])
+                self._last_reading = (now, self._power)

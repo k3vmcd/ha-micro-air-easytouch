@@ -45,7 +45,7 @@
       },
       "power": {
         "title": "Watts for zone {zone}",
-        "description": "Check the values and select **Submit**. For a listed model, cooling with the fan on high is a published rating, and the others are estimated from the fan's rated amps.\n\nTo be more exact, enter how much your RV's total power rises in each case. Leave empty what you don't have. If you measured yours, [share the values]({share_url}) so that other owners can choose them.",
+        "description": "Check the values and select **Submit**. For a listed model, cooling with the fan on high is a published rating, and the others are estimated from the fan's rated amps.\n\nTo be more exact, enter how much your RV's total power rises in each case. Leave empty what you don't have. If you measured yours, submit them, and then open this page again to [share them]({share_url}) with other owners.",
         "data": {
           "cooling": "Cooling, fan on high",
           "cooling_low": "Cooling, fan on low",
