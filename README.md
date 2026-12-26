@@ -26,6 +26,7 @@ Additional:
 - Fault sensor per zone, with the fault's name in its `fault` attribute (for example "No AC power" or "Freeze detected")
 - Estimated power and energy per zone for the Energy dashboard, once you choose your air conditioner or enter its watts (see [Power and energy](#power-and-energy))
 - Reboot button for the thermostat
+- Bluetooth connection switch, which pauses Home Assistant so that you can use the manufacturer's app. It turns itself back on when Home Assistant restarts
 - Switches that are disabled until you enable them on the device page, so nobody turns them on by accident:
   - System power, which turns every zone off or back on at once, on units with more than one zone
   - Schedule, which shows whether the thermostat's own schedule is on, and turns it off if it changes settings behind your automations
@@ -170,7 +171,7 @@ Make sure **Integration** is selected as the type when you add the custom reposi
 Your Bluetooth adapter or proxy must support active connections, see Requirements above. A passive-only adapter can see the device advertise but can't complete the connection this integration needs.
 
 **Home Assistant loses connection while using the mobile app**
-This is expected. BLE devices only support one active connection at a time, so Home Assistant and the manufacturer's app can't both be connected simultaneously.
+This is expected. BLE devices only support one active connection at a time, so Home Assistant and the manufacturer's app can't both be connected simultaneously. To use the app without interruptions, turn off the **Bluetooth connection** switch on the thermostat's device page. The other entities are unavailable until you turn it on again. Close the app first.
 
 ## Development
 

@@ -42,6 +42,7 @@ async def async_get_config_entry_diagnostics(
             "connectable": advertisement is not None,
             "rssi": advertisement.rssi if advertisement else None,
             "delays": delays,
+            "paused": data.paused if data else None,
             # Since the entry was loaded, such as {"login: TimeoutError": 3}
             "failures": {
                 f"{step}: {error}": count
