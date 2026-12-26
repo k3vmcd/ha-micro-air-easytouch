@@ -12,6 +12,7 @@ from homeassistant.components.bluetooth import async_ble_device_from_address
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import (
     CoordinatorEntity,
     DataUpdateCoordinator,
@@ -125,6 +126,12 @@ class MicroAirEasyTouchCoordinator(DataUpdateCoordinator[dict]):
             self.thermostat.mark_unavailable()
             return self.data
         if not status:
+            if self.thermostat.login_accepted is False:
+                # Home Assistant then asks for the password. Only when there is
+                # no status, so that a thermostat that works is left alone.
+                raise ConfigEntryAuthFailed(
+                    f"The thermostat {self.address} did not accept the password"
+                )
             raise UpdateFailed(
                 f"The thermostat {self.address} did not answer. "
                 "Close the EasyTouch app on every phone"

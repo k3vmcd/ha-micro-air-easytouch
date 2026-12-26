@@ -10,18 +10,32 @@
       },
       "password": {
         "title": "Sign in to {name}",
-        "description": "Use the email and password from the Micro-Air EasyTouch app. Close the app on every phone first, because the thermostat accepts one Bluetooth connection at a time.",
+        "description": "Use the email and password from the Micro-Air EasyTouch app. Close the app on every phone first, because the thermostat accepts one Bluetooth connection at a time. Checking them can take a minute.",
+        "data": {
+          "username": "Email",
+          "password": "Password"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Sign in to {name} again",
+        "description": "The thermostat no longer accepts the saved password. Enter the email and password from the Micro-Air EasyTouch app, and close the app on every phone first. Checking them can take a minute.",
         "data": {
           "username": "Email",
           "password": "Password"
         }
       }
     },
+    "error": {
+      "cannot_connect": "Home Assistant couldn't connect to the thermostat over Bluetooth, so the password wasn't checked. Close the EasyTouch app on every phone, make sure the thermostat is in range, and try again.",
+      "invalid_auth": "The thermostat did not accept the password. Check it, including upper and lower case. If it is right, reset the password in the Bluetooth settings on the thermostat's screen, and try again.",
+      "unknown": "Checking the login failed unexpectedly, so nothing was saved. The Home Assistant log has the details."
+    },
     "abort": {
       "not_supported": "This device is not supported.",
       "no_devices_found": "No thermostat was found over Bluetooth.",
       "already_in_progress": "This thermostat is already being set up.",
-      "already_configured": "This thermostat is already set up."
+      "already_configured": "This thermostat is already set up.",
+      "reauth_successful": "The new login was saved."
     }
   },
   "options": {

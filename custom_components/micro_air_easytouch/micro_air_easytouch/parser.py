@@ -201,6 +201,9 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         self._max_delay = 6.0
         self._notification_task = None
         self._ble_device = None
+        # The answer to the password on the last connection: True or False, or None
+        # when there is none or it isn't a known one
+        self.login_accepted: bool | None = None
         # Set while the "Bluetooth connection" switch is off
         self.paused = False
         # Whether the last attempt to read the status succeeded
@@ -487,6 +490,7 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
 
     async def _connect_to_device(self, ble_device: BLEDevice):
         """Connect to the device with retries."""
+        self.login_accepted = None
         try:
             self._client = await establish_connection(
                 BleakClientWithServiceCache,
@@ -550,9 +554,26 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
             _LOGGER.debug("The answer to the password can't be read")
             return
         # Only these words are known. Never log the answer: it could be the password.
-        if b"Invalid" in answer:
+        if b"Matched" in answer:
+            self.login_accepted = True
+        elif b"Invalid" in answer:
+            self.login_accepted = False
             self.failures["login", "Refused"] += 1
             _LOGGER.error("The thermostat did not accept the password")
+
+    async def check_login(self, ble_device: BLEDevice) -> bool | None:
+        """Log in as for any exchange, disconnect, and return login_accepted.
+
+        Raises BleakError or TimeoutError when the thermostat can't be asked,
+        which says nothing about the password.
+        """
+        async with self.lock:
+            try:
+                if not await self._connect_locked(ble_device):
+                    raise BleakError("Could not log in")
+                return self.login_accepted
+            finally:
+                await self._disconnect_locked()
 
     async def _write_gatt_with_retry(
         self, hass, uuid: str, data: bytes, ble_device: BLEDevice, retries: int = 3

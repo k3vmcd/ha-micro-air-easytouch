@@ -115,7 +115,7 @@ def thermostat() -> Iterator[FakeThermostat]:
             ("_read_gatt_with_retry", AsyncMock(side_effect=fake.read)),
         ):
             stack.enter_context(patch(f"{PARSER}.{method}", replacement))
-        for name in ("button", "climate", "coordinator", "services", "switch"):
+        for name in ("button", "climate", "config_flow", "coordinator", "services", "switch"):
             try:
                 module = importlib.import_module(f"{PACKAGE}.{name}")
             except ModuleNotFoundError:

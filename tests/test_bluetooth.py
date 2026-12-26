@@ -99,6 +99,8 @@ class Radio:
         self.failures: list[str] = []
         self.connect_error = "connect failed"
         self.login_answer = b"Password Matched"
+        # When set, any other password is refused and gets no status
+        self.password: str | None = None
         self.connection: RadioClient | None = None
 
     def take_log(self) -> list[Any]:
@@ -139,6 +141,7 @@ class RadioClient:
         self.mtu_size = 517
         self.is_connected = False
         self.logged_in = False
+        self.refused = False
         self.services: Any = None
 
     async def connect(self, *_args: Any, **_kwargs: Any) -> bool:
@@ -175,7 +178,9 @@ class RadioClient:
             raise BleakError(f"{name} failed")
         if name == "password":
             self.logged_in = True
-            self.radio.log.append((name, bytes(data).decode()))
+            password = bytes(data).decode()
+            self.refused = self.radio.password not in (None, password)
+            self.radio.log.append((name, password))
             return
         # The exact text, except for the current time
         text = bytes(data).decode()
@@ -187,7 +192,13 @@ class RadioClient:
         if isinstance(characteristic, str):  # Older versions of bleak
             characteristic = self.services.get_characteristic(characteristic)
         if self.logged_in and characteristic.name == "password":
+            if self.radio.fails("read login answer"):
+                self.is_connected = False
+                self.radio.connection = None
+                raise BleakError("read login answer failed")
             self.radio.log.append("read login answer")
+            if self.refused:
+                return bytearray(b"Password Invalid")
             return bytearray(self.radio.login_answer)
         if not self.logged_in or characteristic.name != "reply":
             self.radio.refuse("read before the password, or in the wrong place")
@@ -196,6 +207,8 @@ class RadioClient:
             self.radio.connection = None
             raise BleakError("read failed")
         self.radio.log.append("read")
+        if self.refused:
+            return bytearray()
         last = self.radio.last_command
         if last["Type"] == "Get Config" and self.radio.knows_config:
             config = {"Zone": last["Zone"]} | self.radio.config
@@ -328,7 +341,7 @@ async def test_unknown_config_request(hass, radio, start) -> None:
 
 
 async def test_adding_a_thermostat(hass, radio) -> None:
-    """Adding a discovered thermostat uses the same exchange, and no other."""
+    """Adding a thermostat only logs in and disconnects before the first update."""
     radio.zones = {"0": zone_status()}
     flow = await hass.config_entries.flow.async_init(
         DOMAIN,
@@ -341,7 +354,7 @@ async def test_adding_a_thermostat(hass, radio) -> None:
         flow["flow_id"], {CONF_USERNAME: "user@example.com", CONF_PASSWORD: PASSWORD}
     )
     await hass.async_block_till_done()
-    assert radio.take_log() == update(configs=(0,))
+    assert radio.take_log() == [*LOGIN, "disconnect", *update(configs=(0,))]
 
 
 OFF, FAN, COOL, HEAT, DRY, AUTO = 0, 1, 2, 4, 6, 11
