@@ -231,7 +231,11 @@ async def radio(hass, enable_bluetooth, monkeypatch, caplog):
             radio.log.append(f"wait {seconds:g}")
 
         monkeypatch.setattr(
-            parser, "asyncio", SimpleNamespace(sleep=wait, Lock=asyncio.Lock)
+            parser,
+            "asyncio",
+            SimpleNamespace(
+                sleep=wait, Lock=asyncio.Lock, CancelledError=asyncio.CancelledError
+            ),
         )
 
         client = type("Client", (RadioClient,), {"radio": radio})
@@ -546,6 +550,19 @@ async def test_reboot(hass, radio, start) -> None:
     ]
 
 
+async def test_failed_reboot_in_diagnostics(hass, radio, start) -> None:
+    """A reboot command that doesn't arrive is counted like any other."""
+    await start(zone_status())
+    radio.failures = ["command"]
+    (button,) = hass.states.async_entity_ids("button")
+    with suppress(HomeAssistantError):
+        await hass.services.async_call(
+            "button", "press", {"entity_id": button}, blocking=True
+        )
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    assert entry.runtime_data.thermostat.failures == {("command", "BleakError"): 1}
+
+
 @pytest.mark.parametrize(
     ("failure", "recovery"),
     [
@@ -599,6 +616,47 @@ async def test_reply_after_a_lost_connection(hass, radio, start) -> None:
         "disconnect",
     ]
     assert entry.runtime_data.last_update_success
+
+
+async def test_command_after_a_cancelled_login(hass, radio, start) -> None:
+    """A command that waited for a cancelled update logs in by itself.
+
+    An automation that restarts cancels its action, and the update that follows
+    the action with it. The connection can then be open without a login.
+    """
+    await start(zone_status())
+    radio.take_log()
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    data = entry.runtime_data.thermostat
+    device = bluetooth.async_ble_device_from_address(hass, MAC)
+
+    logging_in = asyncio.Event()
+    write = RadioClient.write_gatt_char
+
+    async def _slow_write(*args: Any, **kwargs: Any) -> None:
+        if not logging_in.is_set():
+            logging_in.set()
+            await asyncio.Event().wait()
+        await write(*args, **kwargs)
+
+    data._last_status_time = float("-inf")
+    with patch.object(RadioClient, "write_gatt_char", _slow_write):
+        update = hass.async_create_task(entry.runtime_data.async_refresh())
+        await logging_in.wait()
+        turn_off = {"Type": "Change", "Changes": {"zone": 0, "mode": 0}}
+        sending = hass.async_create_task(data.send_command(hass, device, turn_off))
+        await asyncio.sleep(0)  # The command now waits for the update
+        update.cancel()
+        with suppress(asyncio.CancelledError):
+            await update
+        assert await sending
+    assert radio.take_log() == [
+        "connect",
+        "disconnect",
+        *LOGIN,
+        change(zone=0, mode=0),
+        "disconnect",
+    ]
 
 
 async def test_stays_known_to_home_assistant(hass, radio, start) -> None:

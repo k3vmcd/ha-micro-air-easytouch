@@ -577,12 +577,16 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
     async def async_disconnect(self) -> None:
         """Close the connection, if there is one."""
         async with self.lock:
-            client, self._client = self._client, None
-            try:
-                if client and client.is_connected:
-                    await client.disconnect()
-            except Exception as e:  # noqa: BLE001
-                _LOGGER.debug("Error disconnecting: %s", str(e))
+            await self._disconnect_locked()
+
+    async def _disconnect_locked(self) -> None:
+        """Close the connection, if there is one. Caller must hold self.lock."""
+        client, self._client = self._client, None
+        try:
+            if client and client.is_connected:
+                await client.disconnect()
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.debug("Error disconnecting: %s", str(e))
 
     async def reboot_device(self, hass, ble_device: BLEDevice) -> bool:
         """Reboot the device, serialized against other BLE transactions."""
@@ -615,6 +619,7 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                 if "Error" in str(e) and "133" in str(e):
                     _LOGGER.info("Device is rebooting as expected")
                     return True
+                self._count_failure("command", e)
                 _LOGGER.error("Failed to send reboot command: %s", str(e))
                 self._increase_operation_delay(hass, ble_device.address, "write")
                 return False
@@ -689,6 +694,10 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                         )
                 self.mark_unavailable()
                 return None
+            except asyncio.CancelledError:
+                # The login may be unfinished, so the next command can't use this
+                await self._disconnect_locked()
+                raise
             except Exception as e:
                 _LOGGER.error("Failed to get zone status for zone %s: %s", zone, str(e))
                 self.mark_unavailable()
@@ -721,6 +730,10 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                     if config is not None:
                         self.zone_configs[zone] = config
                         _LOGGER.debug("Configuration of zone %s: %s", zone, config)
+            except asyncio.CancelledError:
+                # The login may be unfinished, so the next command can't use this
+                await self._disconnect_locked()
+                raise
             except Exception as e:  # noqa: BLE001
                 _LOGGER.warning("Could not read the zone configuration: %s", e)
 
@@ -741,12 +754,7 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         try:
             return await self._write_command_locked(hass, ble_device, command)
         finally:
-            try:
-                if self._client and self._client.is_connected:
-                    await self._client.disconnect()
-            except Exception as e:
-                _LOGGER.debug("Error disconnecting: %s", str(e))
-            self._client = None
+            await self._disconnect_locked()
 
     async def _write_command_locked(
         self, hass, ble_device: BLEDevice, command: dict
