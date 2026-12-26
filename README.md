@@ -35,7 +35,7 @@ Additional:
 
 Known limitations:
 - Turning a zone on also turns the system on if it was off, so the other zones resume the modes they were last set to
-- Whenever the manufacturer mobile app connects to the device via bluetooth, Home Assistant will be temporarily disconnected and does not receive data
+- The thermostat accepts one Bluetooth connection, and Home Assistant keeps it open so that commands go out at once. The manufacturer's mobile app can't connect over Bluetooth meanwhile, see Troubleshooting
 
 ## Tested setups
 
@@ -169,8 +169,8 @@ Make sure **Integration** is selected as the type when you add the custom reposi
 **The integration can't find or connect to the device**
 Your Bluetooth adapter or proxy must support active connections, see Requirements above. A passive-only adapter can see the device advertise but can't complete the connection this integration needs.
 
-**Home Assistant loses connection while using the mobile app**
-This is expected. BLE devices only support one active connection at a time, so Home Assistant and the manufacturer's app can't both be connected simultaneously.
+**The mobile app can't connect over Bluetooth, or Home Assistant can't while the app is open**
+The thermostat accepts one Bluetooth connection at a time, so Home Assistant and the manufacturer's app can't both be connected. To use the app over Bluetooth, open the thermostat's menu in **Settings > Devices & services** and choose **Disable**. Close the app before you enable it again.
 
 ## Development
 

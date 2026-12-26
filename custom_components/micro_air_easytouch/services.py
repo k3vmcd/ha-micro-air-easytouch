@@ -38,7 +38,11 @@ async def _async_set_location(hass: HomeAssistant, call: ServiceCall) -> None:
             translation_placeholders={"address": address},
         )
 
-    ble_device = async_ble_device_from_address(hass, address)
+    coordinator: MicroAirEasyTouchCoordinator = entry.runtime_data
+    ble_device = (
+        async_ble_device_from_address(hass, address)
+        or coordinator.thermostat.connected_device
+    )
     if not ble_device:
         raise HomeAssistantError(
             translation_domain=DOMAIN,
@@ -46,7 +50,6 @@ async def _async_set_location(hass: HomeAssistant, call: ServiceCall) -> None:
             translation_placeholders={"address": address},
         )
 
-    coordinator: MicroAirEasyTouchCoordinator = entry.runtime_data
     command = {
         "Type": "Get Status",
         "Zone": 0,  # Location setting is global, not zone-specific

@@ -7,7 +7,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_component import async_update_entity
 
-from .conftest import DOMAIN
+from .conftest import DOMAIN, out_of_range
 
 pytestmark = pytest.mark.usefixtures("enable_all_entities")
 
@@ -114,9 +114,8 @@ async def test_unavailable_while_thermostat_does_not_answer(
     assert hass.states.get(entity).state == "on"
 
     # Out of Bluetooth range
-    coordinator = "custom_components.micro_air_easytouch.coordinator"
     zone = hass.states.async_entity_ids("climate")[0]
-    with patch(f"{coordinator}.async_ble_device_from_address", return_value=None):
+    with out_of_range("coordinator"):
         await async_update_entity(hass, zone)
         await hass.async_block_till_done()
     assert hass.states.get(entity).state == "unavailable"

@@ -152,7 +152,10 @@ class MicroAirEasyTouchSwitch(MicroAirEasyTouchEntity, SwitchEntity):
 
     async def _async_set(self, on: bool) -> None:
         """Send the setting, and show it until the next poll confirms it."""
-        ble_device = async_ble_device_from_address(self.hass, self._mac_address)
+        ble_device = (
+            async_ble_device_from_address(self.hass, self._mac_address)
+            or self._data.connected_device
+        )
         if not ble_device:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,

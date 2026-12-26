@@ -7,7 +7,6 @@ from contextlib import suppress
 from datetime import timedelta
 import logging
 
-from bleak.backends.device import BLEDevice
 from homeassistant.components.bluetooth import async_ble_device_from_address
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
@@ -84,7 +83,10 @@ class MicroAirEasyTouchCoordinator(DataUpdateCoordinator[dict]):
         zone, self._zone = self._zone, None
         if zone is None:
             zone = min(self.thermostat.current_state.get("available_zones", [0]))
-        ble_device = async_ble_device_from_address(self.hass, self.address)
+        ble_device = (
+            async_ble_device_from_address(self.hass, self.address)
+            or self.thermostat.connected_device
+        )
         if not ble_device:
             self.thermostat.mark_unavailable()
             self.thermostat.failures["find", "NotHeard"] += 1
@@ -92,16 +94,6 @@ class MicroAirEasyTouchCoordinator(DataUpdateCoordinator[dict]):
             raise UpdateFailed(
                 f"Home Assistant can't reach the thermostat {self.address} over Bluetooth"
             )
-        try:
-            return await self._async_read(ble_device, zone)
-        finally:
-            # Home Assistant forgets a thermostat that it doesn't hear for a few
-            # minutes, and a connected one is probably silent. Closing the
-            # connection also lets the app connect.
-            await self.thermostat.async_disconnect()
-
-    async def _async_read(self, ble_device: BLEDevice, zone: int) -> dict:
-        """Read everything on one connection, as the manufacturer's app does."""
         status = None
         with suppress(TimeoutError):
             async with asyncio.timeout(self._timeout):

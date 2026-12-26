@@ -452,7 +452,10 @@ class MicroAirEasyTouchClimate(MicroAirEasyTouchEntity, ClimateEntity, RestoreEn
             await self.async_set_hvac_mode(hvac_mode)
             return
 
-        ble_device = async_ble_device_from_address(self.hass, self._mac_address)
+        ble_device = (
+            async_ble_device_from_address(self.hass, self._mac_address)
+            or self._data.connected_device
+        )
         if not ble_device:
             raise self._error("not_in_range")
 
@@ -534,7 +537,10 @@ class MicroAirEasyTouchClimate(MicroAirEasyTouchEntity, ClimateEntity, RestoreEn
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new target hvac mode."""
-        ble_device = async_ble_device_from_address(self.hass, self._mac_address)
+        ble_device = (
+            async_ble_device_from_address(self.hass, self._mac_address)
+            or self._data.connected_device
+        )
         if not ble_device:
             raise self._error("not_in_range")
 
@@ -571,7 +577,10 @@ class MicroAirEasyTouchClimate(MicroAirEasyTouchEntity, ClimateEntity, RestoreEn
 
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         """Set new target fan mode."""
-        ble_device = async_ble_device_from_address(self.hass, self._mac_address)
+        ble_device = (
+            async_ble_device_from_address(self.hass, self._mac_address)
+            or self._data.connected_device
+        )
         if not ble_device:
             raise self._error("not_in_range")
 

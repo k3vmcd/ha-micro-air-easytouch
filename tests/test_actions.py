@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
-from .conftest import DOMAIN, MAC, PACKAGE, PARSER
+from .conftest import DOMAIN, MAC, PARSER, out_of_range
 
 LOCATION = {"address": MAC, "latitude": 40.7128, "longitude": -74.006}
 
@@ -34,7 +34,7 @@ async def test_set_location_errors(hass, setup_integration) -> None:
     assert error.value.translation_key == "unknown_address"
 
     with (
-        patch(f"{PACKAGE}.services.async_ble_device_from_address", return_value=None),
+        out_of_range("services"),
         pytest.raises(HomeAssistantError) as error,
     ):
         await set_location(hass)
@@ -69,7 +69,7 @@ async def test_reboot_errors(hass, setup_integration, entity_id) -> None:
         assert error.value.translation_key == "command_failed"
 
     with (
-        patch(f"{PACKAGE}.button.async_ble_device_from_address", return_value=None),
+        out_of_range("button"),
         pytest.raises(HomeAssistantError) as error,
     ):
         await hass.services.async_call("button", "press", button, blocking=True)

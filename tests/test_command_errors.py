@@ -6,7 +6,7 @@ import pytest
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_component import async_update_entity
 
-from .conftest import PACKAGE, PARSER, zone_status
+from .conftest import PARSER, out_of_range, zone_status
 
 COMMANDS = [
     ("set_temperature", {"temperature": 70}),
@@ -21,9 +21,7 @@ COMMANDS = [
 @pytest.mark.parametrize(
     "failure",
     [
-        lambda: patch(
-            f"{PACKAGE}.climate.async_ble_device_from_address", return_value=None
-        ),
+        lambda: out_of_range("climate"),
         lambda: patch(
             f"{PARSER}._write_gatt_with_retry", AsyncMock(return_value=False)
         ),

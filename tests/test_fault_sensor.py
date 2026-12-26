@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from homeassistant.helpers.entity_component import async_update_entity
 
-from .conftest import zone_status
+from .conftest import out_of_range, zone_status
 
 
 async def test_faults(hass, thermostat, setup_integration, entity_id, refresh):
@@ -62,9 +62,8 @@ async def test_unavailable_while_thermostat_does_not_answer(
     assert hass.states.get(entity).state == "off"
 
     # Out of Bluetooth range
-    coordinator = "custom_components.micro_air_easytouch.coordinator"
     zone = hass.states.async_entity_ids("climate")[0]
-    with patch(f"{coordinator}.async_ble_device_from_address", return_value=None):
+    with out_of_range("coordinator"):
         await async_update_entity(hass, zone)
         await hass.async_block_till_done()
     assert hass.states.get(entity).state == "unavailable"
