@@ -15,12 +15,12 @@ The connection code in `parser.py` was worked out on a real thermostat, and smal
 - Follow [Home Assistant's Bluetooth documentation](https://contributors.home-assistant.io/core/integrations/bluetooth/). Read it before you change anything here, because it changes.
 - Get the device from `async_ble_device_from_address`, just before each exchange. Connect only through `establish_connection` with `BleakClientWithServiceCache`. Never create a `BleakClient` or `BleakScanner`, and never connect by address.
 - Home Assistant replaces bleak's client with its own (`habluetooth/wrappers.py`), so bleak's documentation and examples don't always apply. Errors are caught and logged, so a call that doesn't exist looks like a thermostat that doesn't answer.
-- `tests/test_bluetooth.py` runs Home Assistant's own Bluetooth code and compares the whole exchange with version 0.3.0. If it fails, fix the change and not the test. Give a new command its own case there. It also lists every library and Bluetooth name that the code may import. Add one only after finding it in Home Assistant's documentation.
+- `tests/test_bluetooth.py` runs Home Assistant's own Bluetooth code and compares the whole exchange with what works on a real thermostat: the commands of version 0.3.0, and the way 0.1.10 and the app read a status on one connection. If it fails, fix the change and not the test. Give a new command its own case there. It also lists every library and Bluetooth name that the code may import. Add one only after finding it in Home Assistant's documentation.
 
 ## The protocol
 
 - Commands are JSON, written to one characteristic. The reply is read from another.
-- The thermostat accepts one Bluetooth connection at a time. Every exchange holds the lock in `parser.py`. Reading a status leaves the connection open, and the next command uses and closes it.
+- The thermostat accepts one Bluetooth connection at a time. Every exchange holds the lock in `parser.py`. An update logs in, asks, and reads the reply on one connection, then closes it. Don't leave it open or reconnect to read the reply: Home Assistant forgets a device that it hasn't heard for about three minutes, and a connected thermostat is probably silent. A command has its own connection.
 - `coordinator.py` reads the status for every entity and owns the connection. The first read happens in `__init__.py`, before any entity exists. If it fails, Home Assistant sets the entry up again later, so don't wait for the thermostat in a platform. Unloading, a failed setup, and stopping Home Assistant close the connection.
 - `power` is system-wide. Sending `power: 0` stops every zone. To turn one zone off, send that zone's `mode: 0`.
 - `Z_sts` in the status holds 16 values for each zone. Value 10 is the mode that is set, 12 is the room temperature, and 15 holds flags for what is running now.

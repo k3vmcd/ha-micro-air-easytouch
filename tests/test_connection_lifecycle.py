@@ -24,10 +24,8 @@ from homeassistant.util import dt as dt_util
 
 from .conftest import DOMAIN, MAC, PACKAGE, MockConfigEntry, zone_status
 from .test_bluetooth import (
-    LOGIN,
     PASSWORD,
     RadioClient,
-    config_exchange,
     radio,  # noqa: F401
     status_exchange,
 )
@@ -37,9 +35,7 @@ try:
 except ModuleNotFoundError:  # Home Assistant versions before that package
     from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
-FULL_SETUP = [*status_exchange(), *config_exchange()]
-# The status connection is still open, so there is no login before the command
-POLL = status_exchange()[len(LOGIN) :]
+FULL_SETUP = status_exchange(configs=(0,))
 
 
 @pytest.fixture(autouse=True)
@@ -117,7 +113,7 @@ async def test_setup_without_an_answer_disconnects(
     assert not await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.SETUP_RETRY
-    assert radio.take_log() == [*status_exchange(), "disconnect"]
+    assert radio.take_log() == status_exchange()
     assert radio.connection is None
 
 
@@ -141,7 +137,7 @@ async def test_setup_does_not_hang(
 
 
 async def test_poll_every_minute(hass, radio, entry) -> None:  # noqa: F811
-    """The regular status read uses the open connection, as version 0.3.0 did."""
+    """The regular status read opens a connection, and closes it again."""
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert radio.take_log() == FULL_SETUP
@@ -150,7 +146,8 @@ async def test_poll_every_minute(hass, radio, entry) -> None:  # noqa: F811
     entry.runtime_data.thermostat._last_status_time -= 60
     radio.zones = {"0": zone_status(ambient=80)}
     await later(hass, seconds=62)
-    assert radio.take_log() == POLL
+    assert radio.take_log() == status_exchange()
+    assert radio.connection is None
     (state,) = hass.states.async_all("climate")
     assert state.attributes["current_temperature"] == 80
 
@@ -159,7 +156,6 @@ async def test_recovers_while_running(hass, radio, entry) -> None:  # noqa: F811
     """A failed read makes the zone unavailable until the next one works."""
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    await radio.connection.disconnect()
     entry.runtime_data.thermostat._last_status_time -= 60
     radio.take_log()
 
@@ -179,11 +175,9 @@ async def test_unload_and_reload(hass, radio, entry) -> None:  # noqa: F811
     """The thermostat accepts one connection, so a reload has to close the old."""
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    assert radio.connection
     radio.take_log()
 
     assert await hass.config_entries.async_unload(entry.entry_id)
-    assert radio.take_log() == ["disconnect"]
     assert radio.connection is None
     await later(hass, minutes=5)
     assert radio.take_log() == []
@@ -193,7 +187,7 @@ async def test_unload_and_reload(hass, radio, entry) -> None:  # noqa: F811
     assert radio.take_log() == FULL_SETUP
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
-    assert radio.take_log() == ["disconnect", *FULL_SETUP]
+    assert radio.take_log() == FULL_SETUP
     assert len(hass.states.async_all("climate")) == 1
 
 
@@ -215,7 +209,7 @@ async def test_unload_during_a_poll(hass, radio, entry) -> None:  # noqa: F811
         await reading.wait()
         assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert radio.take_log() == [*POLL[:-1], "disconnect"]
+    assert radio.take_log() == [*status_exchange()[:-2], "disconnect"]
     assert radio.connection is None
 
 
@@ -223,9 +217,24 @@ async def test_stop(hass, radio, entry) -> None:  # noqa: F811
     """Home Assistant doesn't leave a connection behind when it stops."""
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
+    entry.runtime_data.thermostat._last_status_time -= 60
     radio.take_log()
 
-    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
-    await hass.async_block_till_done()
-    assert radio.take_log() == ["disconnect"]
+    reading, stopping = asyncio.Event(), asyncio.Event()
+    read = RadioClient.read_gatt_char
+
+    async def _slow_read(*args, **kwargs) -> bytearray:
+        reading.set()
+        await stopping.wait()
+        return await read(*args, **kwargs)
+
+    with patch.object(RadioClient, "read_gatt_char", _slow_read):
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=62))
+        await reading.wait()
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+        stopping.set()
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert radio.take_log() == status_exchange()
     assert radio.connection is None
+    await later(hass, minutes=5)
+    assert radio.take_log() == []

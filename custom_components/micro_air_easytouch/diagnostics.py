@@ -42,6 +42,11 @@ async def async_get_config_entry_diagnostics(
             "connectable": advertisement is not None,
             "rssi": advertisement.rssi if advertisement else None,
             "delays": delays,
+            # Since the entry was loaded, such as {"login: TimeoutError": 3}
+            "failures": {
+                f"{step}: {error}": count
+                for (step, error), count in (data.failures if data else {}).items()
+            },
         },
         "seconds_since_last_status": (
             round(time.monotonic() - data._last_status_time)

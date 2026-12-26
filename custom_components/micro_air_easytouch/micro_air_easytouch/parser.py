@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import time
+from collections import Counter
 from collections.abc import Callable
 
 # Bluetooth-related imports for device communication
@@ -147,6 +148,8 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         # Whether the last attempt to read the status succeeded
         self.available = False
         self.current_state: dict = {}
+        # How often each step failed, by kind of error, for the diagnostics
+        self.failures: Counter[tuple[str, str]] = Counter()
         self._last_status_time: float = float("-inf")
         # What each zone's equipment supports, see fetch_zone_configs()
         self.zone_configs: dict[int, dict] = {}
@@ -187,6 +190,10 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         if self.available:
             self.available = False
             self._notify_callbacks()
+
+    def _count_failure(self, step: str, error: Exception) -> None:
+        """Count a failed step. The error's text can hold an address, so skip it."""
+        self.failures[step, type(error).__name__] += 1
 
     def _notify_callbacks(self) -> None:
         """Notify all registered callbacks that state has been updated."""
@@ -429,6 +436,7 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                 return False
             return self._client
         except Exception as e:
+            self._count_failure("connect", e)
             _LOGGER.error("Connection error: %s", str(e))
             raise
 
@@ -445,9 +453,13 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                     _LOGGER.error("Client not connected after reconnecting")
                     return False
             password_bytes = password.encode("utf-8")
-            await self._client.write_gatt_char(
-                UUIDS["passwordCmd"], password_bytes, response=True
-            )
+            try:
+                await self._client.write_gatt_char(
+                    UUIDS["passwordCmd"], password_bytes, response=True
+                )
+            except Exception as e:
+                self._count_failure("login", e)
+                raise
             _LOGGER.debug("Authentication sent successfully")
             return True
         except Exception as e:
@@ -472,7 +484,11 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                 )
                 if write_delay > 0:
                     await asyncio.sleep(write_delay)
-                await self._client.write_gatt_char(uuid, data, response=True)
+                try:
+                    await self._client.write_gatt_char(uuid, data, response=True)
+                except Exception as e:
+                    self._count_failure("command", e)
+                    raise
                 self._adjust_operation_delay(hass, ble_device.address, "write")
                 return True
             except BleakError as e:
@@ -533,7 +549,11 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                 read_delay = self._get_operation_delay(hass, ble_device.address, "read")
                 if read_delay > 0:
                     await asyncio.sleep(read_delay)
-                result = await self._client.read_gatt_char(characteristic)
+                try:
+                    result = await self._client.read_gatt_char(characteristic)
+                except Exception as e:
+                    self._count_failure("read", e)
+                    raise
                 self._adjust_operation_delay(hass, ble_device.address, "read")
                 return result
             except BleakError as e:
@@ -555,7 +575,7 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         return None
 
     async def async_disconnect(self) -> None:
-        """Close the connection that reading a status leaves open."""
+        """Close the connection, if there is one."""
         async with self.lock:
             client, self._client = self._client, None
             try:
@@ -621,6 +641,9 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         successful fetch the shared current_state is updated and registered
         callbacks are notified so every zone entity and sensor stays in sync
         from a single BLE transaction.
+
+        The connection stays open, so that fetch_zone_configs() can use it too.
+        Call async_disconnect() after that.
         """
         async with self.lock:
             if (
@@ -641,7 +664,7 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                     "EM": self._email,
                     "TM": int(time.time()),
                 }
-                if await self._send_command_locked(hass, ble_device, message):
+                if await self._write_command_locked(hass, ble_device, message):
                     json_payload = await self._read_gatt_with_retry(
                         hass, UUIDS["jsonReturn"], ble_device
                     )
@@ -676,6 +699,8 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
 
         The configuration does not change while the thermostat runs, so it is
         read once. Firmware that does not answer is only asked a few times.
+
+        Leaves the connection open, like get_zone_status().
         """
         zones = self.current_state.get("available_zones", [])
         async with self.lock:
@@ -687,7 +712,7 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                 for zone in missing:
                     # The same steps on the connection as for "Get Status"
                     message = {"Type": "Get Config", "Zone": zone}
-                    if not await self._send_command_locked(hass, ble_device, message):
+                    if not await self._write_command_locked(hass, ble_device, message):
                         return
                     payload = await self._read_gatt_with_retry(
                         hass, UUIDS["jsonReturn"], ble_device
@@ -712,7 +737,25 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
     async def _send_command_locked(
         self, hass, ble_device: BLEDevice, command: dict
     ) -> bool:
-        """Send command to device. Caller must hold self.lock."""
+        """Send command to device, and disconnect. Caller must hold self.lock."""
+        try:
+            return await self._write_command_locked(hass, ble_device, command)
+        finally:
+            try:
+                if self._client and self._client.is_connected:
+                    await self._client.disconnect()
+            except Exception as e:
+                _LOGGER.debug("Error disconnecting: %s", str(e))
+            self._client = None
+
+    async def _write_command_locked(
+        self, hass, ble_device: BLEDevice, command: dict
+    ) -> bool:
+        """Send command to device, on the open connection or a new one.
+
+        Leaves the connection open, so that the reply can be read on it. Caller
+        must hold self.lock.
+        """
         try:
             self._ble_device = ble_device
             if not self._client or not self._client.is_connected:
@@ -728,10 +771,3 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         except Exception as e:
             _LOGGER.error("Error sending command: %s", str(e))
             return False
-        finally:
-            try:
-                if self._client and self._client.is_connected:
-                    await self._client.disconnect()
-            except Exception as e:
-                _LOGGER.debug("Error disconnecting: %s", str(e))
-            self._client = None
