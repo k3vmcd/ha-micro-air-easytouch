@@ -1,8 +1,8 @@
 """Telling a wrong password from a thermostat that can't be reached.
 
 These use the simulated radio of test_bluetooth.py, below Home Assistant's own
-Bluetooth code. That a real thermostat answers "Matched" or "Invalid" is only
-known from the manufacturer's app.
+Bluetooth code. That a real thermostat answers a wrong password with "Invalid" is
+only known from the manufacturer's app.
 """
 
 from __future__ import annotations
@@ -25,24 +25,23 @@ from homeassistant.data_entry_flow import FlowResultType
 
 from .conftest import DOMAIN, MAC, PACKAGE
 from .test_bluetooth import (
-    LOGIN_CHECK,
+    LOGIN,
     PASSWORD,
     RadioClient,
-    climate,
     radio,  # noqa: F401
-    status_exchange,
+    update,
     zone_status,
 )
 from .test_connection_lifecycle import (
     FULL_SETUP,
-    POLL,
     _no_backoff,  # noqa: F401
     entry,  # noqa: F401
     later,
 )
 
 WRONG = "Wr0ng-secret"
-WRONG_CHECK = ["connect", ("password", WRONG), "read verdict", "disconnect"]
+LOGIN_CHECK = [*LOGIN, "disconnect"]
+WRONG_CHECK = ["connect", ("password", WRONG), LOGIN[-1], "disconnect"]
 
 
 def login(password: str = PASSWORD) -> dict[str, str]:
@@ -54,6 +53,7 @@ def login(password: str = PASSWORD) -> dict[str, str]:
 async def submit(hass, radio):  # noqa: F811
     """Return a function that enters a login for a discovered thermostat."""
     radio.zones = {"0": zone_status()}
+    radio.password = PASSWORD
     flow = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": SOURCE_BLUETOOTH},
@@ -97,7 +97,7 @@ async def test_wrong_password(hass, radio, submit, caplog) -> None:  # noqa: F81
 
 
 @pytest.mark.parametrize("password", [PASSWORD, WRONG])
-@pytest.mark.parametrize("step", ["connect", "password", "read verdict"])
+@pytest.mark.parametrize("step", ["connect", "password", "read login answer"])
 async def test_connection_problem(
     hass, radio, submit, step, password  # noqa: F811
 ) -> None:
@@ -136,16 +136,16 @@ async def test_never_connects(hass, radio, submit, monkeypatch) -> None:  # noqa
 
 async def test_unexpected_error(hass, radio, submit) -> None:  # noqa: F811
     """A bug doesn't end the form, and isn't shown as a wrong password."""
-    with patch.object(RadioClient, "read_gatt_char", side_effect=ValueError):
+    with patch.object(RadioClient, "connect", side_effect=ValueError):
         result = await submit()
     assert result["errors"] == {"base": "unknown"}
     assert radio.connection is None
 
 
-@pytest.mark.parametrize("answer", [b"", b"\xff\x00", b"OK", None])
+@pytest.mark.parametrize("answer", [b"", b"\xff\x00", b"OK"])
 async def test_unknown_answer(hass, radio, submit, answer) -> None:  # noqa: F811
-    """Firmware that answers differently, or not at all, can still be added."""
-    radio.matched = answer
+    """Firmware that answers differently can still be added."""
+    radio.login_answer = answer
     assert (await submit())["type"] is FlowResultType.CREATE_ENTRY
     assert radio.take_log() == [*LOGIN_CHECK, *FULL_SETUP]
 
@@ -155,10 +155,10 @@ async def test_saved_password_refused(hass, radio, entry) -> None:  # noqa: F811
     hass.config_entries.async_update_entry(
         entry, data=login(WRONG) | {"address": MAC}, options={"zones": {}}
     )
+    radio.password = PASSWORD
     assert not await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.SETUP_ERROR
-    assert radio.take_log()[-4:] == WRONG_CHECK
     assert radio.connection is None
 
     (flow,) = reauth_flows(hass)
@@ -190,7 +190,7 @@ async def test_password_changed_while_running(
     radio.take_log()
 
     await later(hass, seconds=62)
-    assert radio.take_log() == [*POLL, "disconnect", *LOGIN_CHECK]
+    assert radio.take_log() == update()  # Nothing more than a regular update
     (flow,) = reauth_flows(hass)
     result = await hass.config_entries.flow.async_configure(
         flow["flow_id"], login("changed")
@@ -204,24 +204,56 @@ async def test_password_changed_while_running(
     assert "has an update listener" not in caplog.text
 
 
-async def test_other_problem_while_running(hass, radio, entry) -> None:  # noqa: F811
-    """With the right password, a missing status is checked once, not each time."""
+@pytest.mark.parametrize("answer", [b"Password Matched", b"something else"])
+async def test_other_problem_while_running(
+    hass, radio, entry, answer  # noqa: F811
+) -> None:
+    """A missing status alone is no reason to ask for a password."""
+    radio.login_answer = answer
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    data = entry.runtime_data.thermostat
-    data._last_status_time -= 60
+    entry.runtime_data.thermostat._last_status_time -= 60
     zones, radio.zones = radio.zones, {}
     radio.take_log()
 
     await later(hass, seconds=62)
-    assert radio.take_log() == [*POLL, "disconnect", *LOGIN_CHECK]
-    await later(hass, seconds=124)
-    assert radio.take_log() == status_exchange()
+    assert radio.take_log() == update()
     assert reauth_flows(hass) == []
 
     radio.zones = zones
-    await later(hass, seconds=186)
-    assert radio.take_log() == POLL
+    await later(hass, seconds=124)
+    assert hass.states.async_all("climate")[0].state == "cool"
+
+
+async def test_refusal_is_not_remembered(hass, radio, entry) -> None:  # noqa: F811
+    """After a refusal, a lost connection counts as a lost connection."""
+    radio.password = "changed"
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+
+    radio.password = None
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    data = entry.runtime_data
+    data.thermostat.login_accepted = False
+    data.thermostat._last_status_time -= 60
+    radio.failures = ["connect"] * 7
+    for flow in reauth_flows(hass):
+        hass.config_entries.flow.async_abort(flow["flow_id"])
+    await data.async_refresh()
+    assert not data.last_update_success
+    assert reauth_flows(hass) == []
+
+
+async def test_working_thermostat_is_left_alone(
+    hass, radio, entry  # noqa: F811
+) -> None:
+    """A thermostat that gives its status is used, whatever it answers."""
+    radio.login_answer = b"Password Invalid"
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert reauth_flows(hass) == []
     assert hass.states.async_all("climate")[0].state == "cool"
 
 
@@ -236,11 +268,3 @@ async def test_unreachable_is_not_a_wrong_password(
     assert entry.state is ConfigEntryState.SETUP_RETRY
     assert radio.take_log() == ["connect failed"] * 2
     assert reauth_flows(hass) == []
-
-
-async def test_commands_do_not_check(hass, radio, entry) -> None:  # noqa: F811
-    """A working thermostat is never asked about the password."""
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-    await climate(hass, "set_hvac_mode", hvac_mode="off")
-    assert "read verdict" not in radio.take_log()

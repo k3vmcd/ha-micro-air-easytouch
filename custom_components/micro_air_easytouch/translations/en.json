@@ -136,6 +136,9 @@
       },
       "away_mode": {
         "name": "Away mode"
+      },
+      "bluetooth_connection": {
+        "name": "Bluetooth connection"
       }
     }
   },
@@ -166,6 +169,9 @@
     },
     "chosen_heat_source_not_in_mode": {
       "message": "{source} is not available in {mode} mode. Choose another preset while the zone is off or cooling."
+    },
+    "connection_paused": {
+      "message": "The Bluetooth connection is turned off. Turn on the thermostat's \"Bluetooth connection\" switch first."
     }
   },
   "services": {

@@ -38,6 +38,10 @@ async def _async_set_location(hass: HomeAssistant, call: ServiceCall) -> None:
             translation_placeholders={"address": address},
         )
 
+    if entry.runtime_data.thermostat.paused:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="connection_paused"
+        )
     ble_device = async_ble_device_from_address(hass, address)
     if not ble_device:
         raise HomeAssistantError(

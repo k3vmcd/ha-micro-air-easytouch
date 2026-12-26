@@ -105,11 +105,7 @@ def _enable_custom_integrations(enable_custom_integrations) -> None:
 def thermostat() -> Iterator[FakeThermostat]:
     """Replace the Bluetooth layer with a fake thermostat."""
     fake = FakeThermostat()
-    client = MagicMock(
-        is_connected=True,
-        disconnect=AsyncMock(),
-        read_gatt_char=AsyncMock(return_value=b"Matched"),
-    )
+    client = MagicMock(is_connected=True, disconnect=AsyncMock())
     with ExitStack() as stack:
         for method, replacement in (
             ("_connect_to_device", AsyncMock(return_value=client)),
@@ -132,6 +128,10 @@ def thermostat() -> Iterator[FakeThermostat]:
                         return_value=MagicMock(address=MAC),
                     )
                 )
+        # The fake answers with the new values at once
+        stack.enter_context(
+            patch(f"{PACKAGE}.{DOMAIN}.parser.CHANGE_SETTLE_SECONDS", 0)
+        )
         yield fake
 
 
