@@ -79,8 +79,25 @@ class MicroAirEasyTouchCoordinator(DataUpdateCoordinator[dict]):
         self._zone = zone
         await self.async_refresh()
 
+    async def async_pause(self) -> None:
+        """Leave the thermostat to another app until async_resume()."""
+        self.thermostat.paused = True
+        # After an exchange that is still running
+        await self.thermostat.async_disconnect()
+        if self.thermostat.paused:
+            self.thermostat.mark_unavailable()
+            # That tells nobody when it was unavailable before
+            self.async_update_listeners()
+
+    async def async_resume(self) -> None:
+        """Connect to the thermostat again, and read its status."""
+        self.thermostat.paused = False
+        await self.async_refresh()
+
     async def _async_update_data(self) -> dict:
         """Read the status of every zone, and once what each zone supports."""
+        if self.thermostat.paused:
+            return self.data
         zone, self._zone = self._zone, None
         if zone is None:
             zone = min(self.thermostat.current_state.get("available_zones", [0]))
@@ -103,6 +120,10 @@ class MicroAirEasyTouchCoordinator(DataUpdateCoordinator[dict]):
                 status = await self.thermostat.get_zone_status(
                     self.hass, ble_device, zone, max_age=STATE_MAX_AGE_SECONDS
                 )
+        if self.thermostat.paused:
+            # Paused while this was reading
+            self.thermostat.mark_unavailable()
+            return self.data
         if not status:
             raise UpdateFailed(
                 f"The thermostat {self.address} did not answer. "

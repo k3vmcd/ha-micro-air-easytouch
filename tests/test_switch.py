@@ -55,7 +55,7 @@ async def test_away_mode_needs_firmware_support(hass, thermostat, setup_integrat
     entry = await setup_integration()
     entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
     keys = {e.unique_id.split("_", 2)[2] for e in entities if e.domain == "switch"}
-    assert keys == {"system_power", "schedule"}
+    assert keys == {"bluetooth_connection", "system_power", "schedule"}
 
 
 async def test_system_power_needs_more_than_one_zone(
@@ -64,13 +64,14 @@ async def test_system_power_needs_more_than_one_zone(
     """With one zone, its climate entity already turns the system off."""
     second = thermostat.status["Z_sts"].pop("1")
     entry = await setup_integration()
-    (switch,) = hass.states.async_entity_ids("switch")
+    connection, switch = sorted(hass.states.async_entity_ids("switch"))
+    assert connection.endswith("bluetooth_connection")
     assert switch.endswith("schedule")
 
     # A status can miss a zone, so the switch can also come later
     thermostat.status["Z_sts"]["1"] = second
     await refresh(entry)
-    assert len(hass.states.async_entity_ids("switch")) == 2
+    assert len(hass.states.async_entity_ids("switch")) == 3
 
 
 async def test_failed_command_is_reported(

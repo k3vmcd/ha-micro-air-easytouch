@@ -201,6 +201,8 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         self._max_delay = 6.0
         self._notification_task = None
         self._ble_device = None
+        # Set while the "Bluetooth connection" switch is off
+        self.paused = False
         # Whether the last attempt to read the status succeeded
         self.available = False
         self.current_state: dict = {}
@@ -511,6 +513,8 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         """Authenticate with the device using the provided password."""
         try:
             if not self._client or not self._client.is_connected:
+                if self.paused:
+                    return False
                 await asyncio.sleep(1)
                 if not self._client or not self._client.is_connected:
                     await self._connect_to_device(self._ble_device)
@@ -592,6 +596,8 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
 
     async def _reconnect_and_authenticate(self, hass, ble_device: BLEDevice) -> bool:
         """Reconnect and re-authenticate with adaptive delays."""
+        if self.paused:
+            return False
         try:
             connect_delay = self._get_operation_delay(
                 hass, ble_device.address, "connect"
@@ -911,6 +917,8 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
 
     async def _connect_locked(self, ble_device: BLEDevice) -> bool:
         """Connect and log in, unless that is done. Caller must hold self.lock."""
+        if self.paused:
+            return False
         self._ble_device = ble_device
         if self._client and self._client.is_connected:
             return True

@@ -1,4 +1,4 @@
-"""Support for MicroAirEasyTouch system-wide switches."""
+"""Switches for the thermostat's settings, and for the connection to it."""
 
 from __future__ import annotations
 
@@ -75,6 +75,7 @@ async def async_setup_entry(
     coordinator = config_entry.runtime_data
     data = coordinator.thermostat
     mac_address = coordinator.address
+    async_add_entities([MicroAirEasyTouchConnectionSwitch(coordinator)])
     added: set[str] = set()
 
     @callback
@@ -97,6 +98,47 @@ async def async_setup_entry(
 
     config_entry.async_on_unload(coordinator.async_add_listener(_add_supported))
     _add_supported()
+
+
+class MicroAirEasyTouchConnectionSwitch(MicroAirEasyTouchEntity, SwitchEntity):
+    """Whether Home Assistant may connect to the thermostat.
+
+    The thermostat takes one connection. Turning this off leaves it to the
+    manufacturer's app. It is on again after a restart or reload, so that nobody
+    loses control of the thermostat by forgetting it.
+    """
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_has_entity_name = True
+    _attr_icon = "mdi:bluetooth-connect"
+    _attr_translation_key = "bluetooth_connection"
+    # Also while the other entities are not
+    available = True
+
+    def __init__(self, coordinator: MicroAirEasyTouchCoordinator) -> None:
+        """Initialize the switch."""
+        super().__init__(coordinator)
+        address = coordinator.address
+        self._attr_unique_id = f"microaireasytouch_{address}_bluetooth_connection"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, f"MicroAirEasyTouch_{address}")},
+            name=f"EasyTouch {address}",
+            manufacturer="Micro-Air",
+            model="Thermostat",
+        )
+
+    @property
+    def is_on(self) -> bool:
+        """Return whether Home Assistant connects to the thermostat."""
+        return not self._data.paused
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Read the thermostat again."""
+        await self.coordinator.async_resume()
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Disconnect, and stay disconnected."""
+        await self.coordinator.async_pause()
 
 
 class MicroAirEasyTouchSwitch(MicroAirEasyTouchEntity, SwitchEntity):
