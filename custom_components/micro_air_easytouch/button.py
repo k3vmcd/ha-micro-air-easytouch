@@ -46,10 +46,7 @@ class MicroAirEasyTouchRebootButton(ButtonEntity):
     async def async_press(self) -> None:
         """Handle the button press."""
         _LOGGER.debug("Reboot button pressed")
-        ble_device = (
-            async_ble_device_from_address(self.hass, self._mac_address)
-            or self._data.connected_device
-        )
+        ble_device = async_ble_device_from_address(self.hass, self._mac_address)
         if not ble_device:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,

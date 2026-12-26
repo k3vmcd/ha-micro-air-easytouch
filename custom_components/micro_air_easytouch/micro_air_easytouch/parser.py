@@ -6,7 +6,9 @@ import json
 import logging
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from datetime import datetime
 
 # Bluetooth-related imports for device communication
 from bleak import BLEDevice
@@ -18,6 +20,7 @@ from bleak_retry_connector import (
 from bluetooth_data_tools import short_address
 from bluetooth_sensor_state_data import BluetoothData
 from home_assistant_bluetooth import BluetoothServiceInfo
+from homeassistant.helpers.event import async_call_later
 from sensor_state_data import SensorDeviceClass, SensorUpdate, Units
 from sensor_state_data.enum import StrEnum
 
@@ -34,6 +37,9 @@ MAX_CONNECT_ATTEMPTS = 7
 # The status can still hold the old values right after a change. The
 # manufacturer's app ignores it for this long as well.
 CHANGE_SETTLE_SECONDS = 3.0
+# How long to stay connected after a change, because another one often follows.
+# An adapter or proxy has few connections, so don't raise this without a reason.
+CHANGE_HOLD_SECONDS = 8.5
 
 
 def retry_authentication(retries=3, delay=1):
@@ -166,6 +172,9 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         # data instance but the physical thermostat only accepts one BLE
         # connection at a time.
         self.lock = asyncio.Lock()
+        # Exchanges that are running or waiting, see session()
+        self._sessions = 0
+        self._cancel_release: Callable[[], None] | None = None
 
     def register_callback(self, callback: Callable[[], None]) -> None:
         """Register a callback invoked after every successful state fetch.
@@ -194,18 +203,6 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         if self.available:
             self.available = False
             self._notify_callbacks()
-
-    @property
-    def connected_device(self) -> BLEDevice | None:
-        """Return the thermostat if the connection to it is open.
-
-        Home Assistant forgets a device that it hasn't heard for a few minutes.
-        The thermostat takes one connection, so it is probably silent while this
-        one is open, and still answers on it.
-        """
-        if self._client and self._client.is_connected:
-            return self._ble_device
-        return None
 
     def _count_failure(self, step: str, error: Exception) -> None:
         """Count a failed step. The error's text can hold an address, so skip it."""
@@ -605,8 +602,51 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         )
         return None
 
+    @asynccontextmanager
+    async def session(self, hass) -> AsyncIterator[None]:
+        """Keep the connection open for everything inside, and then release it.
+
+        Exchanges that overlap share one connection. It closes with the last of
+        them, or a few seconds after the last change.
+        """
+        self._sessions += 1
+        self._stop_release_timer()
+        try:
+            yield
+        finally:
+            self._sessions -= 1
+            await self._release(hass)
+
+    async def _release(self, hass) -> None:
+        """Close the connection, unless it is needed now or probably soon."""
+        if self._sessions or not self._client:
+            return
+        hold = self._last_change_time + CHANGE_HOLD_SECONDS - time.monotonic()
+        if hold > 0 and self._client.is_connected:
+
+            async def _release_later(_now: datetime) -> None:
+                self._cancel_release = None
+                async with self.lock:
+                    if not self._sessions:
+                        await self._disconnect_locked()
+
+            self._stop_release_timer()
+            self._cancel_release = async_call_later(hass, hold, _release_later)
+            return
+        async with self.lock:
+            # Another exchange can have started since
+            if not self._sessions:
+                await self._disconnect_locked()
+
+    def _stop_release_timer(self) -> None:
+        """Don't close the connection by the timer."""
+        if self._cancel_release:
+            self._cancel_release()
+            self._cancel_release = None
+
     async def async_disconnect(self) -> None:
-        """Close the connection, if there is one."""
+        """Close the connection now, if there is one."""
+        self._stop_release_timer()
         async with self.lock:
             await self._disconnect_locked()
 
@@ -769,7 +809,7 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
 
     async def send_command(self, hass, ble_device: BLEDevice, command: dict) -> bool:
         """Send command, serialized against every other BLE transaction."""
-        async with self.lock:
+        async with self.session(hass), self.lock:
             result = await self._send_command_locked(hass, ble_device, command)
             if result and command.get("Type") == "Change":
                 # State-changing commands invalidate the cached device state so
@@ -793,9 +833,8 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
     ) -> bool:
         """Send command to device. Caller must hold self.lock.
 
-        The connection stays open for the next one, as in the manufacturer's
-        app. It is closed after a failure, and when this is cancelled, because
-        the login may then be unfinished.
+        The session closes the connection. This closes it after a failure, and
+        when cancelled, because the login may then be unfinished.
         """
         sent = False
         try:

@@ -8,7 +8,7 @@ from __future__ import annotations
 import importlib
 import json
 from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
@@ -30,16 +30,6 @@ DOMAIN = "micro_air_easytouch"
 MAC = "AA:BB:CC:DD:EE:FF"
 PACKAGE = f"custom_components.{DOMAIN}"
 PARSER = f"{PACKAGE}.{DOMAIN}.parser.MicroAirEasyTouchBluetoothDeviceData"
-
-
-@contextmanager
-def out_of_range(module: str) -> Iterator[None]:
-    """Take the thermostat out of range, which also ends its connection."""
-    with (
-        patch(f"{PACKAGE}.{module}.async_ble_device_from_address", return_value=None),
-        patch(f"{PARSER}.connected_device", None),
-    ):
-        yield
 
 
 def zone_status(**changes: int) -> list[int]:
