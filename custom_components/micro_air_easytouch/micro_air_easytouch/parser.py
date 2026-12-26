@@ -5,7 +5,11 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from copy import deepcopy
+from datetime import datetime
 
 # Bluetooth-related imports for device communication
 from bleak import BLEDevice
@@ -17,11 +21,17 @@ from bleak_retry_connector import (
 from bluetooth_data_tools import short_address
 from bluetooth_sensor_state_data import BluetoothData
 from home_assistant_bluetooth import BluetoothServiceInfo
+from homeassistant.helpers.event import async_call_later
 from sensor_state_data import SensorDeviceClass, SensorUpdate, Units
 from sensor_state_data.enum import StrEnum
 
 from ..const import DOMAIN
-from .const import SYSTEM_FLAG_POWER, UUIDS
+from .const import (
+    SYSTEM_FLAG_AWAY,
+    SYSTEM_FLAG_POWER,
+    SYSTEM_FLAG_SCHEDULE,
+    UUIDS,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -30,6 +40,53 @@ from functools import wraps
 MAX_CONFIG_ATTEMPTS = 3
 # The library's default is 4. More helps at the edge of Bluetooth range.
 MAX_CONNECT_ATTEMPTS = 7
+# After a change, the status is read soon, and again until it has the change. The
+# thermostat is believed after this time, also when it still says something else.
+# The manufacturer's app ignores the status for as long.
+CHANGE_SETTLE_SECONDS = 3.0
+CHANGE_FIRST_READ_SECONDS = 0.5
+CHANGE_NEXT_READ_SECONDS = 1.0
+# How long to stay connected after a change, because another one often follows.
+# An adapter or proxy has few connections, so don't raise this without a reason.
+CHANGE_HOLD_SECONDS = 8.5
+
+
+# Where the status of a zone holds what a command changes
+ZONE_CHANGES = {
+    "autoHeat_sp": 0,
+    "autoCool_sp": 1,
+    "cool_sp": 2,
+    "heat_sp": 3,
+    "dry_sp": 4,
+    "fanOnly": 6,
+    "coolFan": 7,
+    "eleFan": 8,
+    "autoFan": 9,
+    "mode": 10,
+    "gasFan": 11,
+}
+# The same for the whole system: a flag, and the value that sets it
+SYSTEM_CHANGES = {
+    "power": (SYSTEM_FLAG_POWER, 1),
+    "Schedule": (SYSTEM_FLAG_SCHEDULE, 1),
+    "hA": (SYSTEM_FLAG_AWAY, 0),
+}
+
+
+def with_changes(status: dict, commands: list[dict]) -> dict:
+    """Return the status as it should be after these "Change" commands."""
+    status = deepcopy(status)
+    flags = status.get("PRM", [])
+    for command in commands:
+        changes = command.get("Changes", {})
+        zone = status["Z_sts"].get(str(changes.get("zone")), [])
+        for key, value in changes.items():
+            if key in ZONE_CHANGES and len(zone) > ZONE_CHANGES[key]:
+                zone[ZONE_CHANGES[key]] = value
+            elif key in SYSTEM_CHANGES and len(flags) > 1:
+                flag, on = SYSTEM_CHANGES[key]
+                flags[1] = flags[1] | flag if value == on else flags[1] & ~flag
+    return status
 
 
 def retry_authentication(retries=3, delay=1):
@@ -144,10 +201,21 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         self._max_delay = 6.0
         self._notification_task = None
         self._ble_device = None
+        # Set while the "Bluetooth connection" switch is off
+        self.paused = False
         # Whether the last attempt to read the status succeeded
         self.available = False
         self.current_state: dict = {}
+        # How often each step failed, by kind of error, for the diagnostics
+        self.failures: Counter[tuple[str, str]] = Counter()
         self._last_status_time: float = float("-inf")
+        self._last_change_time: float = float("-inf")
+        self._next_read_time: float = float("-inf")
+        # The last status as the thermostat sent it, and the changes since then:
+        # those it accepted, and those on their way. current_state has them all.
+        self._reported: dict | None = None
+        self._accepted: list[dict] = []
+        self._sending: list[dict] = []
         # What each zone's equipment supports, see fetch_zone_configs()
         self.zone_configs: dict[int, dict] = {}
         self._zone_config_attempts = 0
@@ -159,6 +227,9 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         # data instance but the physical thermostat only accepts one BLE
         # connection at a time.
         self.lock = asyncio.Lock()
+        # Exchanges that are running or waiting, see session()
+        self._sessions = 0
+        self._cancel_release: Callable[[], None] | None = None
 
     def register_callback(self, callback: Callable[[], None]) -> None:
         """Register a callback invoked after every successful state fetch.
@@ -187,6 +258,10 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         if self.available:
             self.available = False
             self._notify_callbacks()
+
+    def _count_failure(self, step: str, error: Exception) -> None:
+        """Count a failed step. The error's text can hold an address, so skip it."""
+        self.failures[step, type(error).__name__] += 1
 
     def _notify_callbacks(self) -> None:
         """Notify all registered callbacks that state has been updated."""
@@ -429,6 +504,7 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                 return False
             return self._client
         except Exception as e:
+            self._count_failure("connect", e)
             _LOGGER.error("Connection error: %s", str(e))
             raise
 
@@ -437,6 +513,8 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         """Authenticate with the device using the provided password."""
         try:
             if not self._client or not self._client.is_connected:
+                if self.paused:
+                    return False
                 await asyncio.sleep(1)
                 if not self._client or not self._client.is_connected:
                     await self._connect_to_device(self._ble_device)
@@ -445,9 +523,14 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                     _LOGGER.error("Client not connected after reconnecting")
                     return False
             password_bytes = password.encode("utf-8")
-            await self._client.write_gatt_char(
-                UUIDS["passwordCmd"], password_bytes, response=True
-            )
+            try:
+                await self._client.write_gatt_char(
+                    UUIDS["passwordCmd"], password_bytes, response=True
+                )
+                await self._read_login_answer()
+            except Exception as e:
+                self._count_failure("login", e)
+                raise
             _LOGGER.debug("Authentication sent successfully")
             return True
         except Exception as e:
@@ -456,6 +539,20 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                 await self._client.disconnect()
             self._client = None
             return False
+
+    async def _read_login_answer(self) -> None:
+        """Read the answer to the password, as the app does before any command."""
+        try:
+            answer = await self._client.read_gatt_char(UUIDS["passwordCmd"])
+        except BleakError:
+            if not self._client.is_connected:
+                raise
+            _LOGGER.debug("The answer to the password can't be read")
+            return
+        # Only these words are known. Never log the answer: it could be the password.
+        if b"Invalid" in answer:
+            self.failures["login", "Refused"] += 1
+            _LOGGER.error("The thermostat did not accept the password")
 
     async def _write_gatt_with_retry(
         self, hass, uuid: str, data: bytes, ble_device: BLEDevice, retries: int = 3
@@ -472,7 +569,11 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                 )
                 if write_delay > 0:
                     await asyncio.sleep(write_delay)
-                await self._client.write_gatt_char(uuid, data, response=True)
+                try:
+                    await self._client.write_gatt_char(uuid, data, response=True)
+                except Exception as e:
+                    self._count_failure("command", e)
+                    raise
                 self._adjust_operation_delay(hass, ble_device.address, "write")
                 return True
             except BleakError as e:
@@ -495,6 +596,8 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
 
     async def _reconnect_and_authenticate(self, hass, ble_device: BLEDevice) -> bool:
         """Reconnect and re-authenticate with adaptive delays."""
+        if self.paused:
+            return False
         try:
             connect_delay = self._get_operation_delay(
                 hass, ble_device.address, "connect"
@@ -533,7 +636,11 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                 read_delay = self._get_operation_delay(hass, ble_device.address, "read")
                 if read_delay > 0:
                     await asyncio.sleep(read_delay)
-                result = await self._client.read_gatt_char(characteristic)
+                try:
+                    result = await self._client.read_gatt_char(characteristic)
+                except Exception as e:
+                    self._count_failure("read", e)
+                    raise
                 self._adjust_operation_delay(hass, ble_device.address, "read")
                 return result
             except BleakError as e:
@@ -554,15 +661,62 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         )
         return None
 
-    async def async_disconnect(self) -> None:
-        """Close the connection that reading a status leaves open."""
+    @asynccontextmanager
+    async def session(self, hass) -> AsyncIterator[None]:
+        """Keep the connection open for everything inside, and then release it.
+
+        Exchanges that overlap share one connection. It closes with the last of
+        them, or a few seconds after the last change.
+        """
+        self._sessions += 1
+        self._stop_release_timer()
+        try:
+            yield
+        finally:
+            self._sessions -= 1
+            await self._release(hass)
+
+    async def _release(self, hass) -> None:
+        """Close the connection, unless it is needed now or probably soon."""
+        if self._sessions or not self._client:
+            return
+        hold = self._last_change_time + CHANGE_HOLD_SECONDS - time.monotonic()
+        if hold > 0 and self._client.is_connected:
+
+            async def _release_later(_now: datetime) -> None:
+                self._cancel_release = None
+                async with self.lock:
+                    if not self._sessions:
+                        await self._disconnect_locked()
+
+            self._stop_release_timer()
+            self._cancel_release = async_call_later(hass, hold, _release_later)
+            return
         async with self.lock:
-            client, self._client = self._client, None
-            try:
-                if client and client.is_connected:
-                    await client.disconnect()
-            except Exception as e:  # noqa: BLE001
-                _LOGGER.debug("Error disconnecting: %s", str(e))
+            # Another exchange can have started since
+            if not self._sessions:
+                await self._disconnect_locked()
+
+    def _stop_release_timer(self) -> None:
+        """Don't close the connection by the timer."""
+        if self._cancel_release:
+            self._cancel_release()
+            self._cancel_release = None
+
+    async def async_disconnect(self) -> None:
+        """Close the connection now, if there is one."""
+        self._stop_release_timer()
+        async with self.lock:
+            await self._disconnect_locked()
+
+    async def _disconnect_locked(self) -> None:
+        """Close the connection, if there is one. Caller must hold self.lock."""
+        client, self._client = self._client, None
+        try:
+            if client and client.is_connected:
+                await client.disconnect()
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.debug("Error disconnecting: %s", str(e))
 
     async def reboot_device(self, hass, ble_device: BLEDevice) -> bool:
         """Reboot the device, serialized against other BLE transactions."""
@@ -572,13 +726,8 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
     async def _reboot_device_locked(self, hass, ble_device: BLEDevice) -> bool:
         """Reboot the device by sending reset command. Caller must hold self.lock."""
         try:
-            self._ble_device = ble_device
-            self._client = await self._connect_to_device(ble_device)
-            if not self._client or not self._client.is_connected:
+            if not await self._connect_locked(ble_device):
                 _LOGGER.error("Failed to connect for reboot")
-                return False
-            if not await self.authenticate(self._password):
-                _LOGGER.error("Failed to authenticate for reboot")
                 return False
             write_delay = self._get_operation_delay(hass, ble_device.address, "write")
             if write_delay > 0:
@@ -595,6 +744,7 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                 if "Error" in str(e) and "133" in str(e):
                     _LOGGER.info("Device is rebooting as expected")
                     return True
+                self._count_failure("command", e)
                 _LOGGER.error("Failed to send reboot command: %s", str(e))
                 self._increase_operation_delay(hass, ble_device.address, "write")
                 return False
@@ -621,55 +771,95 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         successful fetch the shared current_state is updated and registered
         callbacks are notified so every zone entity and sensor stays in sync
         from a single BLE transaction.
+
+        After a change, this waits until the thermostat reports it, without
+        keeping the next command waiting.
         """
-        async with self.lock:
-            if (
-                max_age > 0
-                and self.current_state
-                and (time.monotonic() - self._last_status_time) < max_age
-            ):
-                _LOGGER.debug(
-                    "Returning cached device state for zone %s (age %.1fs)",
-                    zone,
-                    time.monotonic() - self._last_status_time,
+        while True:
+            if (wait := self._next_read_time - time.monotonic()) > 0:
+                await asyncio.sleep(wait)
+            async with self.lock:
+                if self._next_read_time > time.monotonic():
+                    # Another change was sent since
+                    continue
+                state = await self._get_zone_status_locked(
+                    hass, ble_device, zone, max_age
                 )
-                return self.current_state
-            try:
-                message = {
-                    "Type": "Get Status",
-                    "Zone": zone,
-                    "EM": self._email,
-                    "TM": int(time.time()),
-                }
-                if await self._send_command_locked(hass, ble_device, message):
-                    json_payload = await self._read_gatt_with_retry(
-                        hass, UUIDS["jsonReturn"], ble_device
+                if state is None or not self._accepted:
+                    return state
+                self._next_read_time = time.monotonic() + CHANGE_NEXT_READ_SECONDS
+
+    def _accept_status(self, status: dict) -> None:
+        """Take a new status, unless it is still the one from before a change."""
+        settled = time.monotonic() >= self._last_change_time + CHANGE_SETTLE_SECONDS
+        if settled or with_changes(status, self._accepted) == status:
+            self._accepted.clear()
+            self._last_status_time = time.monotonic()
+        self._reported = status
+        self._show_changes()
+
+    def _show_changes(self) -> None:
+        """Show the changes right away, not only once the thermostat reports them.
+
+        Home Assistant doesn't send what it already shows. If it still showed
+        "off" after someone turned a zone on, turning it off again did nothing.
+        """
+        if self._reported is None:
+            return
+        status = with_changes(self._reported, self._accepted + self._sending)
+        self.current_state = self.decrypt(json.dumps(status).encode())
+        self._notify_callbacks()
+
+    async def _get_zone_status_locked(
+        self, hass, ble_device: BLEDevice, zone: int, max_age: float
+    ) -> dict | None:
+        """Read the status, or return a recent one. Caller must hold self.lock."""
+        if (
+            max_age > 0
+            and self.current_state
+            and (time.monotonic() - self._last_status_time) < max_age
+        ):
+            _LOGGER.debug(
+                "Returning cached device state for zone %s (age %.1fs)",
+                zone,
+                time.monotonic() - self._last_status_time,
+            )
+            return self.current_state
+        try:
+            message = {
+                "Type": "Get Status",
+                "Zone": zone,
+                "EM": self._email,
+                "TM": int(time.time()),
+            }
+            json_payload = await self._request_locked(hass, ble_device, message)
+            if json_payload:
+                decrypted = self.decrypt(json_payload.decode("utf-8"))
+                # Only accept payloads that contain usable zone data so
+                # a transient bad read never wipes the last known state.
+                if decrypted and any(decrypted.get("zones", {}).values()):
+                    # Every listed zone, also one without a usable reading
+                    self.known_zones.update(
+                        int(zone)
+                        for zone in decrypted["ALL"]["Z_sts"]
+                        if zone.isdigit()
                     )
-                    if json_payload:
-                        decrypted = self.decrypt(json_payload.decode("utf-8"))
-                        # Only accept payloads that contain usable zone data so
-                        # a transient bad read never wipes the last known state.
-                        if decrypted and any(decrypted.get("zones", {}).values()):
-                            # Every listed zone, also one without a usable reading
-                            self.known_zones.update(
-                                int(zone)
-                                for zone in decrypted["ALL"]["Z_sts"]
-                                if zone.isdigit()
-                            )
-                            self.current_state = decrypted
-                            self._last_status_time = time.monotonic()
-                            self.available = True
-                            self._notify_callbacks()
-                            return decrypted
-                        _LOGGER.warning(
-                            "Device returned no usable zone data for zone %s", zone
-                        )
-                self.mark_unavailable()
-                return None
-            except Exception as e:
-                _LOGGER.error("Failed to get zone status for zone %s: %s", zone, str(e))
-                self.mark_unavailable()
-                return None
+                    self.available = True
+                    self._accept_status(decrypted["ALL"])
+                    return self.current_state
+                _LOGGER.warning(
+                    "Device returned no usable zone data for zone %s", zone
+                )
+            # The next read starts over on a new connection
+            await self._disconnect_locked()
+            self.mark_unavailable()
+            return None
+        except Exception as e:
+            _LOGGER.error("Failed to get zone status for zone %s: %s", zone, str(e))
+            # The next read starts over on a new connection
+            await self._disconnect_locked()
+            self.mark_unavailable()
+            return None
 
     async def fetch_zone_configs(self, hass, ble_device: BLEDevice) -> None:
         """Read what each detected zone supports, for zones not read yet.
@@ -685,13 +875,10 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
             self._zone_config_attempts += 1
             try:
                 for zone in missing:
-                    # The same steps on the connection as for "Get Status"
                     message = {"Type": "Get Config", "Zone": zone}
-                    if not await self._send_command_locked(hass, ble_device, message):
+                    payload = await self._request_locked(hass, ble_device, message)
+                    if not payload:
                         return
-                    payload = await self._read_gatt_with_retry(
-                        hass, UUIDS["jsonReturn"], ble_device
-                    )
                     config = parse_zone_config(payload, zone)
                     if config is not None:
                         self.zone_configs[zone] = config
@@ -701,37 +888,79 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
 
     async def send_command(self, hass, ble_device: BLEDevice, command: dict) -> bool:
         """Send command, serialized against every other BLE transaction."""
-        async with self.lock:
-            result = await self._send_command_locked(hass, ble_device, command)
-        if result and command.get("Type") == "Change":
-            # State-changing commands invalidate the cached device state so
-            # the next poll always fetches fresh data.
-            self._last_status_time = float("-inf")
-        return result
+        is_change = command.get("Type") == "Change"
+        if is_change:
+            self._sending.append(command)
+            self._show_changes()
+        sent = False
+        try:
+            async with self.session(hass), self.lock:
+                sent = await self._send_command_locked(hass, ble_device, command)
+                if sent and is_change:
+                    now = time.monotonic()
+                    self._accepted.append(command)
+                    # The next read must not reuse an older status
+                    self._last_status_time = float("-inf")
+                    self._last_change_time = now
+                    self._next_read_time = now + min(
+                        CHANGE_FIRST_READ_SECONDS, CHANGE_SETTLE_SECONDS
+                    )
+        finally:
+            if is_change:
+                self._sending = [
+                    other for other in self._sending if other is not command
+                ]
+                if not sent:
+                    # Back to what the thermostat reported
+                    self._show_changes()
+        return sent
+
+    async def _connect_locked(self, ble_device: BLEDevice) -> bool:
+        """Connect and log in, unless that is done. Caller must hold self.lock."""
+        if self.paused:
+            return False
+        self._ble_device = ble_device
+        if self._client and self._client.is_connected:
+            return True
+        self._client = await self._connect_to_device(ble_device)
+        if not self._client or not self._client.is_connected:
+            return False
+        return await self.authenticate(self._password)
 
     async def _send_command_locked(
         self, hass, ble_device: BLEDevice, command: dict
     ) -> bool:
-        """Send command to device. Caller must hold self.lock."""
+        """Send command to device. Caller must hold self.lock.
+
+        The session closes the connection. This closes it after a failure, and
+        when cancelled, because the login may then be unfinished.
+        """
+        sent = False
         try:
-            self._ble_device = ble_device
-            if not self._client or not self._client.is_connected:
-                self._client = await self._connect_to_device(ble_device)
-                if not self._client or not self._client.is_connected:
-                    return False
-                if not await self.authenticate(self._password):
-                    return False
-            command_bytes = json.dumps(command).encode()
-            return await self._write_gatt_with_retry(
-                hass, UUIDS["jsonCmd"], command_bytes, ble_device
-            )
+            if await self._connect_locked(ble_device):
+                command_bytes = json.dumps(command).encode()
+                sent = await self._write_gatt_with_retry(
+                    hass, UUIDS["jsonCmd"], command_bytes, ble_device
+                )
         except Exception as e:
             _LOGGER.error("Error sending command: %s", str(e))
-            return False
         finally:
-            try:
-                if self._client and self._client.is_connected:
-                    await self._client.disconnect()
-            except Exception as e:
-                _LOGGER.debug("Error disconnecting: %s", str(e))
-            self._client = None
+            if not sent:
+                await self._disconnect_locked()
+        return sent
+
+    async def _request_locked(
+        self, hass, ble_device: BLEDevice, command: dict
+    ) -> bytes | None:
+        """Send command, and read the reply on the same connection."""
+        if not await self._send_command_locked(hass, ble_device, command):
+            return None
+        reply = None
+        try:
+            reply = await self._read_gatt_with_retry(
+                hass, UUIDS["jsonReturn"], ble_device
+            )
+        finally:
+            if not reply:
+                await self._disconnect_locked()
+        return reply
