@@ -86,6 +86,8 @@ class MicroAirEasyTouchCoordinator(DataUpdateCoordinator[dict]):
         await self.thermostat.async_disconnect()
         if self.thermostat.paused:
             self.thermostat.mark_unavailable()
+            # That tells nobody when it was unavailable before
+            self.async_update_listeners()
 
     async def async_resume(self) -> None:
         """Connect to the thermostat again, and read its status."""
@@ -120,6 +122,7 @@ class MicroAirEasyTouchCoordinator(DataUpdateCoordinator[dict]):
                 )
         if self.thermostat.paused:
             # Paused while this was reading
+            self.thermostat.mark_unavailable()
             return self.data
         if not status:
             raise UpdateFailed(

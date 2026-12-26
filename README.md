@@ -171,7 +171,7 @@ Make sure **Integration** is selected as the type when you add the custom reposi
 Your Bluetooth adapter or proxy must support active connections, see Requirements above. A passive-only adapter can see the device advertise but can't complete the connection this integration needs.
 
 **Home Assistant loses connection while using the mobile app**
-This is expected. BLE devices only support one active connection at a time, so Home Assistant and the manufacturer's app can't both be connected simultaneously. To use the app without interruptions, turn off the **Bluetooth connection** switch on the thermostat's device page. The other entities are unavailable until you turn it on again. Close the app first.
+This is expected. BLE devices only support one active connection at a time, so Home Assistant and the manufacturer's app can't both be connected simultaneously. To use the app without interruptions, turn off the **Bluetooth connection** switch on the thermostat's device page. Until you turn it on again, the thermostat can't be controlled from Home Assistant, and the temperature sensor keeps its last reading. Close the app first.
 
 ## Development
 

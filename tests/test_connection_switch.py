@@ -145,3 +145,37 @@ async def test_turn_on_while_the_app_is_connected(
     assert radio.take_log() == update()
     (state,) = hass.states.async_all("climate")
     assert state.state == "cool"
+
+
+async def test_pause_while_unavailable(hass, radio, start) -> None:  # noqa: F811
+    """The switch shows off at once when the app already has the connection."""
+    await start(zone_status())
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    entry.runtime_data.thermostat.mark_unavailable()
+    assert hass.states.get(switch_id(hass)).state == "on"
+
+    await switch(hass, "turn_off")
+    assert hass.states.get(switch_id(hass)).state == "off"
+
+
+async def test_pause_when_the_connection_drops(hass, radio, start) -> None:  # noqa: F811
+    """An update that loses the connection doesn't make a new one once paused."""
+    await start(zone_status())
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    coordinator = entry.runtime_data
+    radio.take_log()
+    write = RadioClient.write_gatt_char
+
+    async def _pause_and_drop(self, characteristic, data, response) -> None:
+        await write(self, characteristic, data, response)
+        if radio.log[-1][0] == "command":
+            coordinator.thermostat.paused = True
+            self.is_connected = False
+            radio.connection = None
+
+    coordinator.thermostat._last_status_time = float("-inf")
+    with patch.object(RadioClient, "write_gatt_char", _pause_and_drop):
+        await coordinator.async_refresh()
+    assert radio.take_log().count("connect") == 1
+    (state,) = hass.states.async_all("climate")
+    assert state.state == "unavailable"
