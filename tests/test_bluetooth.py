@@ -1,11 +1,14 @@
-"""The Bluetooth exchange with the thermostat, exactly as version 0.3.0 does it.
+"""The Bluetooth exchange with the thermostat, step by step.
 
 Nothing in the integration is replaced here. Its code talks to Home Assistant's
 own Bluetooth manager and client, and only the radio below them is a fake.
 
-The expected exchanges were recorded from version 0.3.0, which works on real
-thermostats. When one of these tests fails, the change alters what is sent to
-the thermostat, or how. Fix the change. Only update the expected values when
+The commands were recorded from version 0.3.0, which works on real thermostats.
+The connection is used as the manufacturer's app does: connect, send the
+password, read the answer, and then send every command and read every reply on
+that connection. It closes as soon as nothing more is expected, because an
+adapter or proxy has few connections. When one of these tests fails, the change alters what is sent
+to the thermostat, or how. Fix the change. Only update the expected values when
 that is the purpose of the change, and it was tried on a real thermostat.
 """
 
@@ -42,6 +45,7 @@ from homeassistant.config_entries import HANDLERS, SOURCE_BLUETOOTH
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import discovery_flow
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 from .conftest import DOMAIN, MAC, PACKAGE, MockConfigEntry, zone_status
@@ -53,7 +57,7 @@ CHARACTERISTICS = {
     "0000ee01-0000-1000-8000-00805f9b34fb": "command",
     "0000ff01-0000-1000-8000-00805f9b34fb": "reply",
 }
-LOGIN = ["connect", ("password", PASSWORD)]
+LOGIN = ["connect", ("password", PASSWORD), "read login answer"]
 
 
 def command(**fields: Any) -> tuple[str, str]:
@@ -61,25 +65,18 @@ def command(**fields: Any) -> tuple[str, str]:
     return ("command", json.dumps(fields))
 
 
-def status_exchange(zone: int = 0) -> list[Any]:
-    """Return a status request, and the second connection that reads the reply."""
-    return [
-        *LOGIN,
+def status_exchange(zone: int = 0, configs: tuple[int, ...] = ()) -> list[Any]:
+    """Return what an update sends and reads on a connection."""
+    requests = [
         command(Type="Get Status", Zone=zone, EM="user@example.com", TM=0),
-        "disconnect",
-        *LOGIN,
-        "read",
+        *[command(Type="Get Config", Zone=config) for config in configs],
     ]
+    return [step for request in requests for step in (request, "read")]
 
 
-def config_exchange(zone: int = 0) -> list[Any]:
-    """Return a configuration request, on the connection the status left open."""
-    return [
-        command(Type="Get Config", Zone=zone),
-        "disconnect",
-        *LOGIN,
-        "read",
-    ]
+def update(configs: tuple[int, ...] = ()) -> list[Any]:
+    """Return an update that is not near a change: it uses its own connection."""
+    return [*LOGIN, *status_exchange(configs=configs), "disconnect"]
 
 
 def change(**changes: Any) -> tuple[str, str]:
@@ -101,6 +98,7 @@ class Radio:
         self.mistakes: list[str] = []
         self.failures: list[str] = []
         self.connect_error = "connect failed"
+        self.login_answer = b"Password Matched"
         self.connection: RadioClient | None = None
 
     def take_log(self) -> list[Any]:
@@ -185,11 +183,18 @@ class RadioClient:
         self.radio.log.append((name, re.sub(r'"TM": \d{10}(?=\D)', '"TM": 0', text)))
 
     async def read_gatt_char(self, characteristic: Any, **_kwargs: Any) -> bytearray:
-        """Return the reply to the last command."""
+        """Return the answer to the password, or the reply to the last command."""
         if isinstance(characteristic, str):  # Older versions of bleak
             characteristic = self.services.get_characteristic(characteristic)
+        if self.logged_in and characteristic.name == "password":
+            self.radio.log.append("read login answer")
+            return bytearray(self.radio.login_answer)
         if not self.logged_in or characteristic.name != "reply":
             self.radio.refuse("read before the password, or in the wrong place")
+        if self.radio.fails("read"):
+            self.is_connected = False
+            self.radio.connection = None
+            raise BleakError("read failed")
         self.radio.log.append("read")
         last = self.radio.last_command
         if last["Type"] == "Get Config" and self.radio.knows_config:
@@ -233,8 +238,12 @@ async def radio(hass, enable_bluetooth, monkeypatch, caplog):
         async def wait(seconds: float) -> None:
             radio.log.append(f"wait {seconds:g}")
 
+        # Shown by its own test, which sets it again
+        monkeypatch.setattr(parser, "CHANGE_SETTLE_SECONDS", 0)
         monkeypatch.setattr(
-            parser, "asyncio", SimpleNamespace(sleep=wait, Lock=asyncio.Lock)
+            parser,
+            "asyncio",
+            SimpleNamespace(sleep=wait, Lock=asyncio.Lock),
         )
 
         client = type("Client", (RadioClient,), {"radio": radio})
@@ -289,10 +298,10 @@ async def climate(hass, action: str, zone: int = 0, **values: Any) -> None:
 
 
 async def test_status(hass, radio, start) -> None:
-    """The reply is read on a second connection, which then stays open."""
+    """Everything is asked and read on one connection, which is then closed."""
     await start(zone_status(cool_sp=72, ambient=75))
-    assert radio.take_log() == [*status_exchange(), *config_exchange()]
-    assert radio.connection
+    assert radio.take_log() == update(configs=(0,))
+    assert radio.connection is None
 
     (state,) = hass.states.async_all("climate")
     assert state.state == "cool"
@@ -308,12 +317,13 @@ async def test_unknown_config_request(hass, radio, start) -> None:
     for _ in range(3):
         await climate(hass, "set_hvac_mode", hvac_mode="cool")
         log += radio.take_log()
-    turn_on = [change(zone=0, power=1, mode=2), "disconnect", *status_exchange()]
+    turn_on = change(zone=0, power=1, mode=2)
     assert log == [
-        *[*status_exchange(), *config_exchange()],
-        *[*turn_on, *config_exchange()],
-        *[*turn_on, *config_exchange()],
-        *turn_on,
+        *update(configs=(0,)),
+        *LOGIN,
+        *[turn_on, *status_exchange(configs=(0,))],
+        *[turn_on, *status_exchange(configs=(0,))],
+        *[turn_on, *status_exchange()],
     ]
 
 
@@ -331,7 +341,7 @@ async def test_adding_a_thermostat(hass, radio) -> None:
         flow["flow_id"], {CONF_USERNAME: "user@example.com", CONF_PASSWORD: PASSWORD}
     )
     await hass.async_block_till_done()
-    assert radio.take_log() == [*status_exchange(), *config_exchange()]
+    assert radio.take_log() == update(configs=(0,))
 
 
 OFF, FAN, COOL, HEAT, DRY, AUTO = 0, 1, 2, 4, 6, 11
@@ -382,14 +392,14 @@ OFF, FAN, COOL, HEAT, DRY, AUTO = 0, 1, 2, 4, 6, 11
 async def test_climate_commands(
     hass, radio, start, mode, action, values, expected
 ) -> None:
-    """Each action writes one command on the open connection, and closes it."""
+    """Each action writes one command, and reads the status on that connection."""
     await start(zone_status(mode=mode))
     radio.take_log()
 
     await climate(hass, action, **values)
     assert radio.take_log() == [
+        *LOGIN,
         change(zone=0, **expected),
-        "disconnect",
         *status_exchange(),
     ]
 
@@ -401,15 +411,14 @@ async def test_turn_off_and_on(hass, radio, start) -> None:
 
     await climate(hass, "turn_off")
     assert radio.take_log() == [
+        *LOGIN,
         change(zone=0, power=0, mode=0),
-        "disconnect",
         *status_exchange(),
     ]
 
     await climate(hass, "turn_on")
     assert radio.take_log() == [
         change(zone=0, power=1, mode=2),
-        "disconnect",
         *status_exchange(),
     ]
 
@@ -433,8 +442,8 @@ async def test_heat_source(hass, radio, start) -> None:
 
     await climate(hass, "set_preset_mode", preset_mode="Heat Pump")
     assert radio.take_log() == [
+        *LOGIN,
         change(zone=0, power=1, mode=5),
-        "disconnect",
         *status_exchange(),
     ]
 
@@ -455,16 +464,12 @@ async def test_no_setpoint(hass, radio, start, mode) -> None:
 async def test_two_zones(hass, radio, start) -> None:
     """One status covers every zone, and a command names its zone."""
     await start(zone_status(), zone_status())
-    assert radio.take_log() == [
-        *status_exchange(),
-        *config_exchange(zone=0),
-        *config_exchange(zone=1),
-    ]
+    assert radio.take_log() == update(configs=(0, 1))
 
     await climate(hass, "set_temperature", zone=1, temperature=74)
     assert radio.take_log() == [
+        *LOGIN,
         change(zone=1, power=1, cool_sp=74),
-        "disconnect",
         *status_exchange(zone=1),
     ]
 
@@ -472,7 +477,6 @@ async def test_two_zones(hass, radio, start) -> None:
     assert radio.take_log() == [
         # Not "power": 0 as in version 0.3.0, which stops the other zone too
         change(zone=1, mode=0),
-        "disconnect",
         *status_exchange(zone=1),
     ]
 
@@ -496,6 +500,7 @@ async def test_set_location(hass, radio, start, latitude, longitude) -> None:
         blocking=True,
     )
     assert radio.take_log() == [
+        *LOGIN,
         command(Type="Get Status", Zone=0, LAT="40.00000", LON="-74.00000", TM=0),
         "disconnect",
     ]
@@ -516,22 +521,22 @@ async def test_set_location(hass, radio, start, latitude, longitude) -> None:
 async def test_switches(
     hass, radio, start, enable_all_entities, switch, on, off
 ) -> None:
-    """A switch writes one command, on the open connection or a new one."""
+    """A switch writes one command. The next one shares its connection."""
     await start(zone_status(), zone_status())
     radio.take_log()
 
     (entity_id,) = (
         entity for entity in hass.states.async_entity_ids("switch") if switch in entity
     )
-    for action, changes, login in (("turn_off", off, []), ("turn_on", on, LOGIN)):
+    for action, changes, login in (("turn_off", off, LOGIN), ("turn_on", on, [])):
         await hass.services.async_call(
             "switch", action, {"entity_id": entity_id}, blocking=True
         )
-        assert radio.take_log() == [*login, change(zone=0, **changes), "disconnect"]
+        assert radio.take_log() == [*login, change(zone=0, **changes)]
 
 
 async def test_reboot(hass, radio, start) -> None:
-    """The reboot command goes out on a new connection."""
+    """The reboot ends the connection, so the integration closes it too."""
     await start(zone_status())
     radio.take_log()
 
@@ -540,11 +545,23 @@ async def test_reboot(hass, radio, start) -> None:
         "button", "press", {"entity_id": button}, blocking=True
     )
     assert radio.take_log() == [
-        "connect again",
-        ("password", PASSWORD),
+        *LOGIN,
         change(zone=0, reset=" OK"),
         "disconnect",
     ]
+
+
+async def test_failed_reboot_in_diagnostics(hass, radio, start) -> None:
+    """A reboot command that doesn't arrive is counted like any other."""
+    await start(zone_status())
+    radio.failures = ["command"]
+    (button,) = hass.states.async_entity_ids("button")
+    with suppress(HomeAssistantError):
+        await hass.services.async_call(
+            "button", "press", {"entity_id": button}, blocking=True
+        )
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    assert entry.runtime_data.thermostat.failures == {("command", "BleakError"): 1}
 
 
 @pytest.mark.parametrize(
@@ -561,6 +578,7 @@ async def test_reboot(hass, radio, start) -> None:
                 "connect",
                 "wait 0.5",
                 ("password", PASSWORD),
+                "read login answer",
             ],
         ),
         ("command", [*LOGIN, "command failed", *LOGIN, "wait 1"]),
@@ -569,21 +587,407 @@ async def test_reboot(hass, radio, start) -> None:
 async def test_retries(hass, radio, start, failure, recovery) -> None:
     """A step that fails once is tried again, and the command still arrives."""
     await start(zone_status())
-    await radio.connection.disconnect()
     radio.take_log()
 
     radio.failures = [failure]
     await climate(hass, "set_hvac_mode", hvac_mode="off")
     turn_off = change(zone=0, power=0, mode=0)
     log = radio.take_log()
-    assert log[: len(recovery) + 2] == [*recovery, turn_off, "disconnect"]
+    assert log[: len(recovery) + 1] == [*recovery, turn_off]
     assert log.count(turn_off) == 1
+
+
+async def test_reply_after_a_lost_connection(hass, radio, start) -> None:
+    """A thermostat that hangs up before the read is asked for the reply again.
+
+    Reading on a second connection is what versions 0.1.11 to 0.6.0 always did.
+    """
+    await start(zone_status())
+    radio.take_log()
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    entry.runtime_data.thermostat._last_status_time = float("-inf")
+
+    radio.failures = ["read"]
+    await entry.runtime_data.async_refresh()
+    assert radio.take_log() == [
+        *LOGIN,
+        *status_exchange()[:-1],
+        "read failed",
+        *LOGIN,
+        "wait 1",
+        "read",
+        "disconnect",
+    ]
+    assert entry.runtime_data.last_update_success
+
+
+async def test_command_after_a_cancelled_login(hass, radio, start) -> None:
+    """A command that waited for a cancelled update logs in by itself.
+
+    An automation that restarts cancels its action, and the update that follows
+    the action with it. The connection can then be open without a login.
+    """
+    await start(zone_status())
+    radio.take_log()
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    data = entry.runtime_data.thermostat
+    device = bluetooth.async_ble_device_from_address(hass, MAC)
+
+    logging_in = asyncio.Event()
+    write = RadioClient.write_gatt_char
+
+    async def _slow_write(*args: Any, **kwargs: Any) -> None:
+        if not logging_in.is_set():
+            logging_in.set()
+            await asyncio.Event().wait()
+        await write(*args, **kwargs)
+
+    data._last_status_time = float("-inf")
+    with patch.object(RadioClient, "write_gatt_char", _slow_write):
+        update = hass.async_create_task(entry.runtime_data.async_refresh())
+        await logging_in.wait()
+        turn_off = {"Type": "Change", "Changes": {"zone": 0, "mode": 0}}
+        sending = hass.async_create_task(data.send_command(hass, device, turn_off))
+        await asyncio.sleep(0)  # The command now waits for the update
+        update.cancel()
+        with suppress(asyncio.CancelledError):
+            await update
+        assert await sending
+    assert radio.take_log() == [
+        "connect",
+        "disconnect",
+        *LOGIN,
+        change(zone=0, mode=0),
+    ]
+
+
+async def test_stays_known_to_home_assistant(hass, radio, start) -> None:
+    """The thermostat is heard between updates, so it doesn't get lost.
+
+    Versions 0.1.11 to 0.6.0 stayed connected between updates. A thermostat that
+    is silent while connected was forgotten after a few minutes, and every update
+    then failed before it used the connection that kept the thermostat silent.
+    """
+    await start(zone_status(), zone_status(), zone_status())
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    coordinator = entry.runtime_data
+
+    def _find(*args: Any) -> Any:
+        """Find the thermostat, unless a connection has kept it silent."""
+        if radio.connection is None:
+            return bluetooth.async_ble_device_from_address(*args)
+        return None
+
+    module = importlib.import_module(f"{PACKAGE}.coordinator")
+    with patch.object(module, "async_ble_device_from_address", _find):
+        for _ in range(3):
+            coordinator.thermostat._last_status_time = float("-inf")
+            await coordinator.async_refresh()
+            assert coordinator.last_update_success
+
+
+async def test_connection_is_released(hass, radio, start, monkeypatch) -> None:
+    """The connection closes soon after the last change, and not in between."""
+    await start(zone_status())
+    radio.take_log()
+    parser = importlib.import_module(f"{PACKAGE}.{DOMAIN}.parser")
+    monkeypatch.setattr(parser, "CHANGE_HOLD_SECONDS", 0.4)
+
+    for temperature in (73, 74):
+        await climate(hass, "set_temperature", temperature=temperature)
+        await asyncio.sleep(0.25)
+        assert radio.connection
+    await asyncio.sleep(0.25)
+    assert radio.take_log() == [
+        *LOGIN,
+        change(zone=0, power=1, cool_sp=73),
+        *status_exchange(),
+        change(zone=0, power=1, cool_sp=74),
+        *status_exchange(),
+        "disconnect",
+    ]
+
+
+async def test_overlapping_exchanges_share_a_connection(hass, radio, start) -> None:
+    """A command that waits for an update doesn't have to connect again."""
+    await start(zone_status())
+    radio.take_log()
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    data = entry.runtime_data.thermostat
+    data._last_status_time = float("-inf")
+    device = bluetooth.async_ble_device_from_address(hass, MAC)
+
+    location = {"Type": "Get Status", "Zone": 0, "LAT": "40.00000", "LON": "-74.00000"}
+    reading, go_on = asyncio.Event(), asyncio.Event()
+    read = RadioClient.read_gatt_char
+
+    async def _slow_read(*args: Any, **kwargs: Any) -> bytearray:
+        reading.set()
+        await go_on.wait()
+        return await read(*args, **kwargs)
+
+    with patch.object(RadioClient, "read_gatt_char", _slow_read):
+        updating = hass.async_create_task(entry.runtime_data.async_refresh())
+        await reading.wait()
+        sending = hass.async_create_task(data.send_command(hass, device, location))
+        await asyncio.sleep(0)
+        go_on.set()
+        await updating
+        assert await sending
+    assert radio.take_log() == [
+        *LOGIN,
+        *status_exchange(),
+        command(**location),
+        "disconnect",
+    ]
+
+
+async def test_pressing_a_button_repeatedly(hass, radio, start, monkeypatch) -> None:
+    """Quick changes go out in order and at once, with one status after the last.
+
+    The dashboard sends the temperature a moment after the last click, but
+    automations and other people don't wait.
+    """
+    await start(zone_status(cool_sp=72))
+    radio.take_log()
+    parser = importlib.import_module(f"{PACKAGE}.{DOMAIN}.parser")
+    monkeypatch.setattr(parser, "asyncio", asyncio)
+    monkeypatch.setattr(parser, "CHANGE_SETTLE_SECONDS", 0.3)
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    data = entry.runtime_data.thermostat
+
+    clicks = []
+    for temperature in (73, 74, 75):
+        clicks.append(
+            hass.async_create_task(
+                climate(hass, "set_temperature", temperature=temperature)
+            )
+        )
+        await asyncio.sleep(0.1)
+        # Sent already, although the status after the last one is still to come
+        assert radio.take_log() == [
+            *(LOGIN if temperature == 73 else []),
+            change(zone=0, power=1, cool_sp=temperature),
+        ]
+    # A regular update that falls in between waits as well
+    clicks.append(hass.async_create_task(entry.runtime_data.async_refresh()))
+    radio.zones = {"0": zone_status(cool_sp=75)}
+    await asyncio.gather(*clicks)
+    assert monotonic() - data._last_change_time >= 0.3
+    assert radio.take_log() == status_exchange()
+    (state,) = hass.states.async_all("climate")
+    assert state.attributes["temperature"] == 75
+
+
+@pytest.fixture
+def slow_status(monkeypatch, radio) -> None:
+    """Use the real clock after a change, but faster."""
+    parser = importlib.import_module(f"{PACKAGE}.{DOMAIN}.parser")
+    monkeypatch.setattr(parser, "asyncio", asyncio)
+    monkeypatch.setattr(parser, "CHANGE_SETTLE_SECONDS", 0.6)
+    monkeypatch.setattr(parser, "CHANGE_FIRST_READ_SECONDS", 0.1)
+    monkeypatch.setattr(parser, "CHANGE_NEXT_READ_SECONDS", 0.2)
+
+
+async def test_changing_your_mind(hass, radio, start, slow_status) -> None:
+    """Each mode shows before it is even sent, so that the next one is sent too.
+
+    Home Assistant's dashboard doesn't send the mode that it already shows. When
+    a zone still showed "off", turning it off again right after turning it on
+    was lost.
+    """
+    await start(zone_status(mode=OFF))
+    radio.take_log()
+    connect, go_on = RadioClient.connect, asyncio.Event()
+
+    async def _slow_connect(*args: Any, **kwargs: Any) -> bool:
+        await go_on.wait()
+        return await connect(*args, **kwargs)
+
+    def mode() -> str:
+        (state,) = hass.states.async_all("climate")
+        return state.state
+
+    clicks = []
+    with patch.object(RadioClient, "connect", _slow_connect):
+        for hvac_mode in ("auto", "off", "auto", "off"):
+            assert mode() != hvac_mode
+            clicks.append(
+                hass.async_create_task(
+                    climate(hass, "set_hvac_mode", hvac_mode=hvac_mode)
+                )
+            )
+            await asyncio.sleep(0.01)
+            assert mode() == hvac_mode
+            assert radio.take_log() == []
+        go_on.set()
+        await asyncio.gather(*clicks)
+    turn_on, turn_off = (
+        change(zone=0, power=power, mode=number) for power, number in ((1, 11), (0, 0))
+    )
+    log = radio.take_log()
+    assert log[:7] == [*LOGIN, turn_on, turn_off, turn_on, turn_off]
+    assert mode() == "off"
+
+
+async def test_status_is_read_until_it_has_the_change(
+    hass, radio, start, slow_status
+) -> None:
+    """An older status doesn't bring the old temperature back."""
+    await start(zone_status(cool_sp=72))
+    radio.take_log()
+    shown = []
+    (entity_id,) = hass.states.async_entity_ids("climate")
+    async_track_state_change_event(
+        hass,
+        entity_id,
+        lambda event: shown.append(event.data["new_state"].attributes.get("temperature")),
+    )
+    setting = hass.async_create_task(climate(hass, "set_temperature", temperature=75))
+    await asyncio.sleep(0.2)
+    assert len(radio.log) == 6  # Read once, with the old temperature
+    assert not setting.done()
+    radio.zones = {"0": zone_status(cool_sp=75, ambient=80)}
+    await setting
+    assert radio.take_log() == [
+        *LOGIN,
+        change(zone=0, power=1, cool_sp=75),
+        *status_exchange(),
+        *status_exchange(),
+    ]
+    assert set(shown) == {75}
+    assert hass.states.get(entity_id).attributes["current_temperature"] == 80
+
+
+async def test_status_is_believed_in_the_end(hass, radio, start, slow_status) -> None:
+    """A change that the thermostat doesn't make is not shown for long."""
+    await start(zone_status(cool_sp=72))
+    await climate(hass, "set_temperature", temperature=75)
+    (state,) = hass.states.async_all("climate")
+    assert state.attributes["temperature"] == 72
+
+
+async def test_failed_change_is_not_shown(hass, radio, start) -> None:
+    """A command that doesn't arrive raises, and the old values come back."""
+    await start(zone_status(cool_sp=72))
+    radio.failures = ["command"] * 3
+    with pytest.raises(HomeAssistantError):
+        await climate(hass, "set_temperature", temperature=75)
+    (state,) = hass.states.async_all("climate")
+    assert state.state == "cool"
+    assert state.attributes["temperature"] == 72
+
+
+async def test_update_that_waits_behind_a_change(
+    hass, radio, start, monkeypatch
+) -> None:
+    """An update that was waiting for a command doesn't read the old values."""
+    await start(zone_status())
+    radio.take_log()
+    parser = importlib.import_module(f"{PACKAGE}.{DOMAIN}.parser")
+    monkeypatch.setattr(parser, "asyncio", asyncio)
+    monkeypatch.setattr(parser, "CHANGE_SETTLE_SECONDS", 0.2)
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    data = entry.runtime_data.thermostat
+    data._last_status_time = float("-inf")
+    device = bluetooth.async_ble_device_from_address(hass, MAC)
+
+    write = RadioClient.write_gatt_char
+
+    async def _slow_write(*args: Any, **kwargs: Any) -> None:
+        await asyncio.sleep(0.05)
+        await write(*args, **kwargs)
+
+    with patch.object(RadioClient, "write_gatt_char", _slow_write):
+        turn_off = {"Type": "Change", "Changes": {"zone": 0, "mode": 0}}
+        sending = hass.async_create_task(data.send_command(hass, device, turn_off))
+        await asyncio.sleep(0.01)
+        update = hass.async_create_task(entry.runtime_data.async_refresh())
+        assert await sending
+        await asyncio.sleep(0.1)
+        assert radio.take_log() == [*LOGIN, change(zone=0, mode=0)]
+        await update
+    assert radio.take_log() == status_exchange()
+
+
+async def test_failure_closes_the_connection(hass, radio, start) -> None:
+    """A connection that stopped working isn't kept, so the next update recovers."""
+    await start(zone_status())
+    radio.take_log()
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    coordinator = entry.runtime_data
+
+    # Errors that leave the connection open, as when a proxy waits in vain
+    for method in ("write_gatt_char", "read_gatt_char"):
+        coordinator.thermostat._last_status_time = float("-inf")
+        with patch.object(RadioClient, method, side_effect=TimeoutError):
+            await coordinator.async_refresh()
+        assert not coordinator.last_update_success
+        assert radio.connection is None
+        radio.take_log()
+        await coordinator.async_refresh()
+        assert coordinator.last_update_success
+        assert radio.take_log() == update()
+
+
+@pytest.mark.parametrize("answer", [b"Password Invalid", b"something else"])
+async def test_login_answer(hass, radio, start, caplog, answer) -> None:
+    """Only a refusal is reported, and the answer itself is never logged."""
+    radio.login_answer = answer
+    await start(zone_status())
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    refused = answer == b"Password Invalid"
+    failures = entry.runtime_data.thermostat.failures
+    assert failures == ({("login", "Refused"): 1} if refused else {})
+    assert ("did not accept the password" in caplog.text) is refused
+    assert answer.decode() not in caplog.text
+
+
+async def test_unreadable_login_answer(hass, radio, start) -> None:
+    """Commands still go out when the answer to the password can't be read."""
+    read = RadioClient.read_gatt_char
+
+    async def _read(self: Any, characteristic: Any, **kwargs: Any) -> bytearray:
+        # Older versions of bleak pass the characteristic as text
+        if "dd01" in str(characteristic).lower() or "'password'" in str(characteristic):
+            raise BleakError("not permitted")
+        return await read(self, characteristic, **kwargs)
+
+    with patch.object(RadioClient, "read_gatt_char", _read):
+        await start(zone_status())
+    assert radio.take_log() == [
+        *LOGIN[:-1],
+        *status_exchange(configs=(0,)),
+        "disconnect",
+    ]
+
+
+async def test_failures_in_diagnostics(hass, radio, start, monkeypatch) -> None:
+    """The download says which step failed, without the error's own text."""
+    monkeypatch.setattr(bleak_retry_connector, "calculate_backoff_time", lambda _: 0)
+    await start(zone_status())
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    data = entry.runtime_data.thermostat
+    diagnostics = importlib.import_module(f"{PACKAGE}.diagnostics")
+
+    # A connection only counts as failed after its last attempt
+    for step, times in (("connect", 7), ("password", 1), ("command", 1), ("read", 1)):
+        radio.failures = [step] * times
+        data._last_status_time = float("-inf")
+        await entry.runtime_data.async_refresh()
+        assert entry.runtime_data.last_update_success is (times == 1)
+    download = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+    assert download["bluetooth"]["failures"] == {
+        "connect: BleakConnectionError": 1,
+        "login: BleakError": 1,
+        "command: BleakError": 1,
+        "read: BleakError": 1,
+    }
 
 
 async def test_gives_up(hass, radio, start) -> None:
     """A command that keeps failing is tried three times."""
     await start(zone_status())
-    await radio.connection.disconnect()
     radio.take_log()
 
     radio.failures = ["command"] * 3
@@ -610,7 +1014,6 @@ async def test_connects_on_last_attempt(
     """At the edge of range, a command arrives when only the last attempt works."""
     monkeypatch.setattr(bleak_retry_connector, "calculate_backoff_time", lambda _: 0)
     await start(zone_status())
-    await radio.connection.disconnect()
     radio.take_log()
 
     radio.connect_error = error
@@ -620,7 +1023,6 @@ async def test_connects_on_last_attempt(
         *["connect failed"] * (attempts - 1),
         *LOGIN,
         change(zone=0, power=0, mode=0),
-        "disconnect",
         *status_exchange(),
     ]
 
@@ -637,7 +1039,6 @@ async def test_stops_connecting(
     """
     monkeypatch.setattr(bleak_retry_connector, "calculate_backoff_time", lambda _: 0)
     await start(zone_status())
-    await radio.connection.disconnect()
     radio.take_log()
 
     radio.connect_error = error

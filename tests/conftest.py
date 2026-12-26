@@ -128,6 +128,10 @@ def thermostat() -> Iterator[FakeThermostat]:
                         return_value=MagicMock(address=MAC),
                     )
                 )
+        # The fake answers with the new values at once
+        stack.enter_context(
+            patch(f"{PACKAGE}.{DOMAIN}.parser.CHANGE_SETTLE_SECONDS", 0)
+        )
         yield fake
 
 

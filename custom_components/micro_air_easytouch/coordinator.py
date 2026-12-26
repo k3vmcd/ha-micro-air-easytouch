@@ -7,6 +7,7 @@ from contextlib import suppress
 from datetime import timedelta
 import logging
 
+from bleak.backends.device import BLEDevice
 from homeassistant.components.bluetooth import async_ble_device_from_address
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
@@ -86,10 +87,16 @@ class MicroAirEasyTouchCoordinator(DataUpdateCoordinator[dict]):
         ble_device = async_ble_device_from_address(self.hass, self.address)
         if not ble_device:
             self.thermostat.mark_unavailable()
+            self.thermostat.failures["find", "NotHeard"] += 1
             # The oldest supported version can't translate the text of UpdateFailed
             raise UpdateFailed(
                 f"Home Assistant can't reach the thermostat {self.address} over Bluetooth"
             )
+        async with self.thermostat.session(self.hass):
+            return await self._async_read(ble_device, zone)
+
+    async def _async_read(self, ble_device: BLEDevice, zone: int) -> dict:
+        """Read everything on one connection."""
         status = None
         with suppress(TimeoutError):
             async with asyncio.timeout(self._timeout):
