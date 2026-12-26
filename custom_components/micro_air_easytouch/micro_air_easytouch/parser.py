@@ -8,6 +8,7 @@ import time
 from collections import Counter
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from copy import deepcopy
 from datetime import datetime
 
 # Bluetooth-related imports for device communication
@@ -25,7 +26,12 @@ from sensor_state_data import SensorDeviceClass, SensorUpdate, Units
 from sensor_state_data.enum import StrEnum
 
 from ..const import DOMAIN
-from .const import SYSTEM_FLAG_POWER, UUIDS
+from .const import (
+    SYSTEM_FLAG_AWAY,
+    SYSTEM_FLAG_POWER,
+    SYSTEM_FLAG_SCHEDULE,
+    UUIDS,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -34,12 +40,53 @@ from functools import wraps
 MAX_CONFIG_ATTEMPTS = 3
 # The library's default is 4. More helps at the edge of Bluetooth range.
 MAX_CONNECT_ATTEMPTS = 7
-# The status can still hold the old values right after a change. The
-# manufacturer's app ignores it for this long as well.
+# After a change, the status is read soon, and again until it has the change. The
+# thermostat is believed after this time, also when it still says something else.
+# The manufacturer's app ignores the status for as long.
 CHANGE_SETTLE_SECONDS = 3.0
+CHANGE_FIRST_READ_SECONDS = 0.5
+CHANGE_NEXT_READ_SECONDS = 1.0
 # How long to stay connected after a change, because another one often follows.
 # An adapter or proxy has few connections, so don't raise this without a reason.
 CHANGE_HOLD_SECONDS = 8.5
+
+
+# Where the status of a zone holds what a command changes
+ZONE_CHANGES = {
+    "autoHeat_sp": 0,
+    "autoCool_sp": 1,
+    "cool_sp": 2,
+    "heat_sp": 3,
+    "dry_sp": 4,
+    "fanOnly": 6,
+    "coolFan": 7,
+    "eleFan": 8,
+    "autoFan": 9,
+    "mode": 10,
+    "gasFan": 11,
+}
+# The same for the whole system: a flag, and the value that sets it
+SYSTEM_CHANGES = {
+    "power": (SYSTEM_FLAG_POWER, 1),
+    "Schedule": (SYSTEM_FLAG_SCHEDULE, 1),
+    "hA": (SYSTEM_FLAG_AWAY, 0),
+}
+
+
+def with_changes(status: dict, commands: list[dict]) -> dict:
+    """Return the status as it should be after these "Change" commands."""
+    status = deepcopy(status)
+    flags = status.get("PRM", [])
+    for command in commands:
+        changes = command.get("Changes", {})
+        zone = status["Z_sts"].get(str(changes.get("zone")), [])
+        for key, value in changes.items():
+            if key in ZONE_CHANGES and len(zone) > ZONE_CHANGES[key]:
+                zone[ZONE_CHANGES[key]] = value
+            elif key in SYSTEM_CHANGES and len(flags) > 1:
+                flag, on = SYSTEM_CHANGES[key]
+                flags[1] = flags[1] | flag if value == on else flags[1] & ~flag
+    return status
 
 
 def retry_authentication(retries=3, delay=1):
@@ -161,6 +208,12 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         self.failures: Counter[tuple[str, str]] = Counter()
         self._last_status_time: float = float("-inf")
         self._last_change_time: float = float("-inf")
+        self._next_read_time: float = float("-inf")
+        # The last status as the thermostat sent it, and the changes since then:
+        # those it accepted, and those on their way. current_state has them all.
+        self._reported: dict | None = None
+        self._accepted: list[dict] = []
+        self._sending: list[dict] = []
         # What each zone's equipment supports, see fetch_zone_configs()
         self.zone_configs: dict[int, dict] = {}
         self._zone_config_attempts = 0
@@ -713,21 +766,43 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
         callbacks are notified so every zone entity and sensor stays in sync
         from a single BLE transaction.
 
-        Waits a moment after a change, without keeping the next command waiting.
+        After a change, this waits until the thermostat reports it, without
+        keeping the next command waiting.
         """
         while True:
-            if (wait := self._settle_time()) > 0:
+            if (wait := self._next_read_time - time.monotonic()) > 0:
                 await asyncio.sleep(wait)
             async with self.lock:
-                # A command can have been sent since
-                if self._settle_time() <= 0:
-                    return await self._get_zone_status_locked(
-                        hass, ble_device, zone, max_age
-                    )
+                if self._next_read_time > time.monotonic():
+                    # Another change was sent since
+                    continue
+                state = await self._get_zone_status_locked(
+                    hass, ble_device, zone, max_age
+                )
+                if state is None or not self._accepted:
+                    return state
+                self._next_read_time = time.monotonic() + CHANGE_NEXT_READ_SECONDS
 
-    def _settle_time(self) -> float:
-        """Return how long the status may still hold values from before a change."""
-        return self._last_change_time + CHANGE_SETTLE_SECONDS - time.monotonic()
+    def _accept_status(self, status: dict) -> None:
+        """Take a new status, unless it is still the one from before a change."""
+        settled = time.monotonic() >= self._last_change_time + CHANGE_SETTLE_SECONDS
+        if settled or with_changes(status, self._accepted) == status:
+            self._accepted.clear()
+            self._last_status_time = time.monotonic()
+        self._reported = status
+        self._show_changes()
+
+    def _show_changes(self) -> None:
+        """Show the changes right away, not only once the thermostat reports them.
+
+        Home Assistant doesn't send what it already shows. If it still showed
+        "off" after someone turned a zone on, turning it off again did nothing.
+        """
+        if self._reported is None:
+            return
+        status = with_changes(self._reported, self._accepted + self._sending)
+        self.current_state = self.decrypt(json.dumps(status).encode())
+        self._notify_callbacks()
 
     async def _get_zone_status_locked(
         self, hass, ble_device: BLEDevice, zone: int, max_age: float
@@ -763,11 +838,9 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
                         for zone in decrypted["ALL"]["Z_sts"]
                         if zone.isdigit()
                     )
-                    self.current_state = decrypted
-                    self._last_status_time = time.monotonic()
                     self.available = True
-                    self._notify_callbacks()
-                    return decrypted
+                    self._accept_status(decrypted["ALL"])
+                    return self.current_state
                 _LOGGER.warning(
                     "Device returned no usable zone data for zone %s", zone
                 )
@@ -809,14 +882,32 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
 
     async def send_command(self, hass, ble_device: BLEDevice, command: dict) -> bool:
         """Send command, serialized against every other BLE transaction."""
-        async with self.session(hass), self.lock:
-            result = await self._send_command_locked(hass, ble_device, command)
-            if result and command.get("Type") == "Change":
-                # State-changing commands invalidate the cached device state so
-                # the next poll always fetches fresh data.
-                self._last_status_time = float("-inf")
-                self._last_change_time = time.monotonic()
-        return result
+        is_change = command.get("Type") == "Change"
+        if is_change:
+            self._sending.append(command)
+            self._show_changes()
+        sent = False
+        try:
+            async with self.session(hass), self.lock:
+                sent = await self._send_command_locked(hass, ble_device, command)
+                if sent and is_change:
+                    now = time.monotonic()
+                    self._accepted.append(command)
+                    # The next read must not reuse an older status
+                    self._last_status_time = float("-inf")
+                    self._last_change_time = now
+                    self._next_read_time = now + min(
+                        CHANGE_FIRST_READ_SECONDS, CHANGE_SETTLE_SECONDS
+                    )
+        finally:
+            if is_change:
+                self._sending = [
+                    other for other in self._sending if other is not command
+                ]
+                if not sent:
+                    # Back to what the thermostat reported
+                    self._show_changes()
+        return sent
 
     async def _connect_locked(self, ble_device: BLEDevice) -> bool:
         """Connect and log in, unless that is done. Caller must hold self.lock."""

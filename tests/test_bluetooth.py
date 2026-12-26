@@ -45,6 +45,7 @@ from homeassistant.config_entries import HANDLERS, SOURCE_BLUETOOTH
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import discovery_flow
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 from .conftest import DOMAIN, MAC, PACKAGE, MockConfigEntry, zone_status
@@ -744,8 +745,8 @@ async def test_overlapping_exchanges_share_a_connection(hass, radio, start) -> N
 async def test_pressing_a_button_repeatedly(hass, radio, start, monkeypatch) -> None:
     """Quick changes go out in order and at once, with one status after the last.
 
-    The thermostat can report the old temperature right after a change, and the
-    manufacturer's app ignores the status for three seconds.
+    The dashboard sends the temperature a moment after the last click, but
+    automations and other people don't wait.
     """
     await start(zone_status(cool_sp=72))
     radio.take_log()
@@ -776,6 +777,105 @@ async def test_pressing_a_button_repeatedly(hass, radio, start, monkeypatch) -> 
     assert radio.take_log() == status_exchange()
     (state,) = hass.states.async_all("climate")
     assert state.attributes["temperature"] == 75
+
+
+@pytest.fixture
+def slow_status(monkeypatch, radio) -> None:
+    """Use the real clock after a change, but faster."""
+    parser = importlib.import_module(f"{PACKAGE}.{DOMAIN}.parser")
+    monkeypatch.setattr(parser, "asyncio", asyncio)
+    monkeypatch.setattr(parser, "CHANGE_SETTLE_SECONDS", 0.6)
+    monkeypatch.setattr(parser, "CHANGE_FIRST_READ_SECONDS", 0.1)
+    monkeypatch.setattr(parser, "CHANGE_NEXT_READ_SECONDS", 0.2)
+
+
+async def test_changing_your_mind(hass, radio, start, slow_status) -> None:
+    """Each mode shows before it is even sent, so that the next one is sent too.
+
+    Home Assistant's dashboard doesn't send the mode that it already shows. When
+    a zone still showed "off", turning it off again right after turning it on
+    was lost.
+    """
+    await start(zone_status(mode=OFF))
+    radio.take_log()
+    connect, go_on = RadioClient.connect, asyncio.Event()
+
+    async def _slow_connect(*args: Any, **kwargs: Any) -> bool:
+        await go_on.wait()
+        return await connect(*args, **kwargs)
+
+    def mode() -> str:
+        (state,) = hass.states.async_all("climate")
+        return state.state
+
+    clicks = []
+    with patch.object(RadioClient, "connect", _slow_connect):
+        for hvac_mode in ("auto", "off", "auto", "off"):
+            assert mode() != hvac_mode
+            clicks.append(
+                hass.async_create_task(
+                    climate(hass, "set_hvac_mode", hvac_mode=hvac_mode)
+                )
+            )
+            await asyncio.sleep(0.01)
+            assert mode() == hvac_mode
+            assert radio.take_log() == []
+        go_on.set()
+        await asyncio.gather(*clicks)
+    turn_on, turn_off = (
+        change(zone=0, power=power, mode=number) for power, number in ((1, 11), (0, 0))
+    )
+    log = radio.take_log()
+    assert log[:7] == [*LOGIN, turn_on, turn_off, turn_on, turn_off]
+    assert mode() == "off"
+
+
+async def test_status_is_read_until_it_has_the_change(
+    hass, radio, start, slow_status
+) -> None:
+    """An older status doesn't bring the old temperature back."""
+    await start(zone_status(cool_sp=72))
+    radio.take_log()
+    shown = []
+    (entity_id,) = hass.states.async_entity_ids("climate")
+    async_track_state_change_event(
+        hass,
+        entity_id,
+        lambda event: shown.append(event.data["new_state"].attributes.get("temperature")),
+    )
+    setting = hass.async_create_task(climate(hass, "set_temperature", temperature=75))
+    await asyncio.sleep(0.2)
+    assert len(radio.log) == 6  # Read once, with the old temperature
+    assert not setting.done()
+    radio.zones = {"0": zone_status(cool_sp=75, ambient=80)}
+    await setting
+    assert radio.take_log() == [
+        *LOGIN,
+        change(zone=0, power=1, cool_sp=75),
+        *status_exchange(),
+        *status_exchange(),
+    ]
+    assert set(shown) == {75}
+    assert hass.states.get(entity_id).attributes["current_temperature"] == 80
+
+
+async def test_status_is_believed_in_the_end(hass, radio, start, slow_status) -> None:
+    """A change that the thermostat doesn't make is not shown for long."""
+    await start(zone_status(cool_sp=72))
+    await climate(hass, "set_temperature", temperature=75)
+    (state,) = hass.states.async_all("climate")
+    assert state.attributes["temperature"] == 72
+
+
+async def test_failed_change_is_not_shown(hass, radio, start) -> None:
+    """A command that doesn't arrive raises, and the old values come back."""
+    await start(zone_status(cool_sp=72))
+    radio.failures = ["command"] * 3
+    with pytest.raises(HomeAssistantError):
+        await climate(hass, "set_temperature", temperature=75)
+    (state,) = hass.states.async_all("climate")
+    assert state.state == "cool"
+    assert state.attributes["temperature"] == 72
 
 
 async def test_update_that_waits_behind_a_change(
