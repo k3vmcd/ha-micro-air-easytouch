@@ -45,6 +45,9 @@ CHANGE_NEXT_READ_SECONDS = 1.0
 # How long to stay connected after a change, because another one often follows.
 # An adapter or proxy has few connections, so don't raise this without a reason.
 CHANGE_HOLD_SECONDS = 8.5
+# How long to wait before the password is sent again on the same connection. An
+# answer that comes late can make a proxy report an error for the next write.
+LOGIN_RETRY_SECONDS = 0.5
 
 
 # Where the status of a zone holds what a command changes
@@ -512,9 +515,7 @@ class MicroAirEasyTouchBluetoothDeviceData:
                     return False
             password_bytes = password.encode("utf-8")
             try:
-                await self._client.write_gatt_char(
-                    UUIDS["passwordCmd"], password_bytes, response=True
-                )
+                await self._write_password(password_bytes)
                 await self._read_login_answer()
             except Exception as e:
                 self._count_failure("login", e)
@@ -527,6 +528,27 @@ class MicroAirEasyTouchBluetoothDeviceData:
                 await self._client.disconnect()
             self._client = None
             return False
+
+    async def _write_password(self, password: bytes) -> None:
+        """Send the password, and once more if the connection survives an error.
+
+        Disconnecting right after such an error can leave a proxy unable to reach
+        the thermostat for hours, although the connection itself still works.
+        """
+        try:
+            await self._client.write_gatt_char(
+                UUIDS["passwordCmd"], password, response=True
+            )
+            return
+        except BleakError as e:
+            if not self._client.is_connected:
+                raise
+            self._count_failure("login", e)
+            _LOGGER.debug("Sending the password again after an error: %s", e)
+        await asyncio.sleep(LOGIN_RETRY_SECONDS)
+        await self._client.write_gatt_char(
+            UUIDS["passwordCmd"], password, response=True
+        )
 
     async def _read_login_answer(self) -> None:
         """Read the answer to the password, as the app does before any command."""
