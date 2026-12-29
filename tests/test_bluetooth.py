@@ -1069,6 +1069,10 @@ def test_uses_home_assistants_bluetooth() -> None:
     Errors while talking to the thermostat are caught and logged, so a call that
     does not exist would otherwise only show as a thermostat that never answers.
     https://contributors.home-assistant.io/core/integrations/bluetooth/
+
+    The manifest has no requirements, so every library here must be one that Home
+    Assistant itself or its Bluetooth integration requires. A library that only
+    another integration brings along can be missing.
     """
     allowed = {
         "bleak": {"BLEDevice"},
@@ -1080,14 +1084,10 @@ def test_uses_home_assistants_bluetooth() -> None:
             "establish_connection",
         },
         "bluetooth_data_tools": {"short_address"},
-        "bluetooth_sensor_state_data": {"BluetoothData"},
-        "home_assistant_bluetooth": {"BluetoothServiceInfo"},
         "homeassistant.components.bluetooth": set(bluetooth.__all__),
         "homeassistant.components.bluetooth.passive_update_processor": {
             "PassiveBluetoothEntityKey"
         },
-        "sensor_state_data": {"SensorDeviceClass", "SensorUpdate", "Units"},
-        "sensor_state_data.enum": {"StrEnum"},
     }
 
     def is_allowed(module: str, name: str | None = None) -> bool:

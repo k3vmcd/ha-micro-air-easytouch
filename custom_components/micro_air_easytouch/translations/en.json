@@ -31,7 +31,6 @@
       "unknown": "Checking the login failed unexpectedly, so nothing was saved. The Home Assistant log has the details."
     },
     "abort": {
-      "not_supported": "This device is not supported.",
       "no_devices_found": "No thermostat was found over Bluetooth.",
       "already_in_progress": "This thermostat is already being set up.",
       "already_configured": "This thermostat is already set up.",
