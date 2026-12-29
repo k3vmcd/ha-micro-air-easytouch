@@ -975,6 +975,78 @@ async def test_unreadable_login_answer(hass, radio, start) -> None:
     ]
 
 
+def password_errors(radio, errors: list[Exception], stays_open: bool = True) -> Any:
+    """Make the first attempts to write the password fail with these errors."""
+    write = RadioClient.write_gatt_char
+
+    async def _write(self: Any, characteristic: Any, *args: Any) -> None:
+        if characteristic.name == "password" and errors:
+            radio.log.append("password error")
+            if not stays_open:
+                self.is_connected = False
+                radio.connection = None
+            raise errors.pop(0)
+        await write(self, characteristic, *args)
+
+    return patch.object(RadioClient, "write_gatt_char", _write)
+
+
+async def test_password_again_on_the_same_connection(hass, radio, start) -> None:
+    """An error that leaves the connection open doesn't lead to a new one."""
+    await start(zone_status())
+    radio.take_log()
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    coordinator = entry.runtime_data
+
+    coordinator.thermostat._last_status_time = float("-inf")
+    with password_errors(radio, [BleakError("status=133")]):
+        await coordinator.async_refresh()
+    assert coordinator.last_update_success
+    assert radio.take_log() == [
+        LOGIN[0],
+        "password error",
+        "wait 0.5",
+        *LOGIN[1:],
+        *status_exchange(),
+        "disconnect",
+    ]
+    # The download still shows that it happened
+    assert coordinator.thermostat.failures == {("login", "BleakError"): 1}
+
+
+@pytest.mark.parametrize(
+    ("errors", "stays_open", "first_connection"),
+    [
+        # It isn't tried a third time
+        (
+            [BleakError("status=133"), BleakError("status=133")],
+            True,
+            ["password error", "wait 0.5", "password error", "disconnect"],
+        ),
+        # Nothing answered for a long time, so waiting again is pointless
+        ([TimeoutError()], True, ["password error", "disconnect"]),
+        ([BleakError("disconnected")], False, ["password error"]),
+    ],
+)
+async def test_password_needs_a_new_connection(
+    hass, radio, start, errors, stays_open, first_connection
+) -> None:
+    """Other errors are handled as before, with a new connection."""
+    await start(zone_status())
+    radio.take_log()
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    coordinator = entry.runtime_data
+
+    coordinator.thermostat._last_status_time = float("-inf")
+    with password_errors(radio, errors, stays_open):
+        await coordinator.async_refresh()
+    assert coordinator.last_update_success
+    log = radio.take_log()
+    assert log[: 1 + len(first_connection)] == ["connect", *first_connection]
+    rest = [step for step in log[1 + len(first_connection) :] if "wait" not in step]
+    assert rest == update()
+
+
 async def test_failures_in_diagnostics(hass, radio, start, monkeypatch) -> None:
     """The download says which step failed, without the error's own text."""
     monkeypatch.setattr(bleak_retry_connector, "calculate_backoff_time", lambda _: 0)
