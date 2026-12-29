@@ -47,7 +47,7 @@ trap 'rm -rf "$environment"' EXIT
 uv venv --quiet --python "$python" "$environment/venv"
 run="$environment/venv/bin/python"
 
-uv pip install --quiet --python "$run" "${packages[@]}" bluetooth-sensor-state-data
+uv pip install --quiet --python "$run" "${packages[@]}"
 
 "$run" -c 'from importlib.metadata import version; print("Home Assistant", version("homeassistant"))'
 "$run" -m pytest "$@"

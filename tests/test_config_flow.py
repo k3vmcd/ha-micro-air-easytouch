@@ -86,11 +86,11 @@ async def test_setup(hass, start) -> None:
     assert result["result"].unique_id == MAC
 
 
-async def test_other_device(hass) -> None:
-    """Setup stops for an unsupported device, and when none is in range."""
-    with patch(f"{PARSER}.supported", return_value=False):
-        result = await start_discovered(hass)
-        assert result["reason"] == "not_supported"
+async def test_no_device(hass) -> None:
+    """Setup stops when no device is in range."""
+    with patch(
+        f"{PACKAGE}.config_flow.async_discovered_service_info", return_value=[]
+    ):
         result = await hass.config_entries.flow.async_init(
             DOMAIN, context={"source": SOURCE_USER}
         )

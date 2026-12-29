@@ -8,6 +8,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from bleak.exc import BleakError
+from bluetooth_data_tools import short_address
 import voluptuous as vol
 
 from homeassistant.components.bluetooth import (
@@ -110,12 +111,9 @@ class MicroAirEasyTouchConfigFlow(ConfigFlow, domain=DOMAIN):
         self._discovered_devices: dict[str, str] = {}
 
     @staticmethod
-    def _device_title(discovery_info: BluetoothServiceInfoBleak) -> str | None:
-        """Return a name for a supported thermostat, or None for other devices."""
-        device = MicroAirEasyTouchBluetoothDeviceData()
-        if not device.supported(discovery_info):
-            return None
-        return device.title or device.get_device_name() or discovery_info.name
+    def _device_title(discovery_info: BluetoothServiceInfoBleak) -> str:
+        """Return the thermostat's name with the end of its address."""
+        return f"{discovery_info.name} {short_address(discovery_info.address)}"
 
     async def async_step_bluetooth(
         self, discovery_info: BluetoothServiceInfoBleak
@@ -124,8 +122,6 @@ class MicroAirEasyTouchConfigFlow(ConfigFlow, domain=DOMAIN):
         await self.async_set_unique_id(discovery_info.address)
         self._abort_if_unique_id_configured()
         title = self._device_title(discovery_info)
-        if title is None:
-            return self.async_abort(reason="not_supported")
         self._address = discovery_info.address
         self._title = title
         self.context["title_placeholders"] = {"name": title}
@@ -237,8 +233,7 @@ class MicroAirEasyTouchConfigFlow(ConfigFlow, domain=DOMAIN):
             address = discovery_info.address
             if address in current_addresses or address in self._discovered_devices:
                 continue
-            if title := self._device_title(discovery_info):
-                self._discovered_devices[address] = title
+            self._discovered_devices[address] = self._device_title(discovery_info)
 
         if not self._discovered_devices:
             return self.async_abort(reason="no_devices_found")

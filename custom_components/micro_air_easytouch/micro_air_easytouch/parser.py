@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from copy import deepcopy
 from datetime import datetime
+from enum import StrEnum
 
 # Bluetooth-related imports for device communication
 from bleak import BLEDevice
@@ -18,12 +19,7 @@ from bleak_retry_connector import (
     BleakClientWithServiceCache,
     establish_connection,
 )
-from bluetooth_data_tools import short_address
-from bluetooth_sensor_state_data import BluetoothData
-from home_assistant_bluetooth import BluetoothServiceInfo
 from homeassistant.helpers.event import async_call_later
-from sensor_state_data import SensorDeviceClass, SensorUpdate, Units
-from sensor_state_data.enum import StrEnum
 
 from ..const import DOMAIN
 from .const import (
@@ -188,12 +184,11 @@ class MicroAirEasyTouchSensor(StrEnum):
     DRY_SP = "dry_sp"
 
 
-class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
+class MicroAirEasyTouchBluetoothDeviceData:
     """Main class for handling MicroAir EasyTouch device data and communication."""
 
     def __init__(self, password: str | None = None, email: str | None = None) -> None:
         """Initialize the device data handler with optional credentials."""
-        super().__init__()
         self._password = password
         self._email = email
         self._client = None
@@ -326,17 +321,6 @@ class MicroAirEasyTouchBluetoothDeviceData(BluetoothData):
             if current["failures"] == 0 and current["delay"] < 0.1:
                 current["delay"] = 0.0
                 _LOGGER.debug("Reset delay for %s:%s to 0.0s", address, operation)
-
-    def _start_update(self, service_info: BluetoothServiceInfo) -> None:
-        """Update from BLE advertisement data."""
-        _LOGGER.debug(
-            "Parsing MicroAirEasyTouch BLE advertisement data: %s", service_info
-        )
-        self.set_device_manufacturer("MicroAirEasyTouch")
-        self.set_device_type("Thermostat")
-        name = f"{service_info.name} {short_address(service_info.address)}"
-        self.set_device_name(name)
-        self.set_title(name)
 
     def decrypt(self, data: bytes) -> dict:
         """Parse and decode the device status data for all zones."""
