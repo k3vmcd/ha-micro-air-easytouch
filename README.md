@@ -32,7 +32,7 @@ Additional:
   - Schedule, which shows whether the thermostat's own schedule is on, and turns it off if it changes settings behind your automations
   - Away mode, on thermostats whose firmware has home and away settings
 - `set_location` service so the device can display local weather
-- Diagnostics download to attach to a problem report, with your login, serial number, and Bluetooth address left out
+- Diagnostics download to attach to a problem report, with recent connection results, and with your login, serial number, Bluetooth addresses, and proxy names left out
 
 Known limitations:
 - Turning a zone on also turns the system on if it was off, so the other zones resume the modes they were last set to

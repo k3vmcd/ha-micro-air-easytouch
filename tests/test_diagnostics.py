@@ -6,6 +6,11 @@ from unittest.mock import MagicMock, patch
 from custom_components.micro_air_easytouch.diagnostics import (
     async_get_config_entry_diagnostics,
 )
+from custom_components.micro_air_easytouch.history import (
+    MAX_ENTRIES,
+    ConnectionHistory,
+    _known_text,
+)
 
 from .conftest import MAC, PACKAGE
 
@@ -83,3 +88,24 @@ async def test_diagnostics_unloaded(hass, setup_integration) -> None:
         diagnostics = await async_get_config_entry_diagnostics(hass, entry)
 
     assert diagnostics["status"] == {}
+
+
+def test_history_keeps_only_known_error_text() -> None:
+    """Codes and names that errors are known by are kept, and nothing around them."""
+    for text, kept in (
+        ("Bluetooth GATT Error address=AA:BB handle=46 error=133 description=x", "133"),
+        ("My proxy: ESP_GATT_CONN_FAIL_ESTABLISH at home", "ESP_GATT_CONN_FAIL_ESTABLISH"),
+        ("[org.bluez.Error.Failed] /org/bluez/hci0/dev_AA", "org.bluez.Error.Failed"),
+        ("My proxy is offline", None),
+    ):
+        assert _known_text(RuntimeError(text)) == kept
+
+
+async def test_history_is_limited(hass, thermostat) -> None:
+    """A long time with changing errors doesn't use more and more memory."""
+    history = ConnectionHistory(hass, MAC)
+    for number in range(500):
+        history.add("connect", f"Error{number}")
+    results = history.as_list()
+    assert len(results) == MAX_ENTRIES
+    assert results[-1]["error"] == "Error499"

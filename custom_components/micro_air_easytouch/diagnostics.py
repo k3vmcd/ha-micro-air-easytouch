@@ -4,12 +4,16 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from homeassistant.components.bluetooth import async_last_service_info
+from homeassistant.components.bluetooth import (
+    async_last_service_info,
+    async_scanner_count,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
 from .const import CONF_ZONES, DOMAIN
 from .coordinator import MicroAirEasyTouchConfigEntry
+from .history import async_get_history
 
 # The parts of the raw status that are known to hold nothing private. Anything
 # else is listed by name and type only, because firmware can add fields.
@@ -36,6 +40,7 @@ async def async_get_config_entry_diagnostics(
     assert address is not None
     advertisement = async_last_service_info(hass, address, connectable=True)
     status = data.current_state.get("ALL", {}) if data else {}
+    history = async_get_history(hass, address)
     delays = hass.data.get(DOMAIN, {}).get("device_delays", {}).get(address, {})
     return {
         "bluetooth": {
@@ -48,6 +53,15 @@ async def async_get_config_entry_diagnostics(
                 f"{step}: {error}": count
                 for (step, error), count in (data.failures if data else {}).items()
             },
+            # Every adapter and proxy that can connect, also out of range
+            "connectable_scanners": async_scanner_count(hass, connectable=True),
+            "paths": history.paths(),
+            # Since Home Assistant started. Also there when the setup fails.
+            "history": history.as_list(),
+        },
+        "entry": {
+            "state": entry.state.value,
+            "available": data.available if data else False,
         },
         "seconds_since_last_status": (
             round(time.monotonic() - data._last_status_time)

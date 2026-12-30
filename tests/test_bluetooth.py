@@ -102,6 +102,7 @@ class Radio:
         # When set, any other password is refused and gets no status
         self.password: str | None = None
         self.connection: RadioClient | None = None
+        self.proxy: Proxy | None = None
 
     def take_log(self) -> list[Any]:
         """Return what happened since the last call."""
@@ -119,6 +120,16 @@ class Radio:
             self.log.append(f"{step} failed")
             return bool(self.failures.pop(0))
         return False
+
+
+class Proxy(habluetooth.BaseHaRemoteScanner):
+    """A Bluetooth proxy that says which connections it has, as ESPHome's do."""
+
+    slots: SimpleNamespace | None = None
+
+    def get_allocations(self) -> SimpleNamespace | None:
+        """Return the connection slots."""
+        return self.slots
 
 
 class Services(list):
@@ -261,7 +272,8 @@ async def radio(hass, enable_bluetooth, monkeypatch, caplog):
 
         client = type("Client", (RadioClient,), {"radio": radio})
         connector = HaBluetoothConnector(client, PROXY, lambda: True)
-        scanner = habluetooth.BaseHaRemoteScanner(PROXY, "proxy", connector, True)
+        scanner = Proxy(PROXY, "My proxy", connector, True)
+        radio.proxy = scanner
         stop_scanner = scanner.async_setup()
         remove_scanner = async_register_scanner(hass, scanner)
         scanner._async_on_advertisement(
@@ -1068,6 +1080,82 @@ async def test_failures_in_diagnostics(hass, radio, start, monkeypatch) -> None:
         "command: BleakError": 1,
         "read: BleakError": 1,
     }
+
+
+async def test_history_in_diagnostics(hass, radio, start, monkeypatch) -> None:
+    """The download shows what happened in order, and on which path."""
+    monkeypatch.setattr(bleak_retry_connector, "calculate_backoff_time", lambda _: 0)
+    slots = SimpleNamespace(slots=3, free=1, allocated=[MAC, "11:22:33:44:55:66"])
+    radio.proxy.slots = slots
+    await start(zone_status())
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    coordinator = entry.runtime_data
+
+    async def refresh() -> None:
+        coordinator.thermostat._last_status_time = float("-inf")
+        await coordinator.async_refresh()
+
+    await refresh()
+    slots.allocated = []
+    slots.free = 0
+    radio.connect_error = f"{MAC} My proxy (AA:BB:CC:00:11:22) error=133 secret"
+    for _ in range(2):
+        radio.failures = ["connect"] * 7
+        await refresh()
+    slots.allocated = [MAC]
+    await refresh()
+
+    diagnostics = importlib.import_module(f"{PACKAGE}.diagnostics")
+    download = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+    found = download["bluetooth"]
+    assert [
+        (result["step"], result["error"], result["detail"], result["count"])
+        for result in found["history"]
+    ] == [
+        ("update", None, None, 2),
+        ("connect", "BleakConnectionError", "133", 2),
+        ("update", None, None, 1),
+    ]
+    worked, failed, _ = found["history"]
+    assert worked["last_paths"][0]["path"] == "proxy 1"
+    assert worked["last_paths"][0]["connected"] is True
+    assert failed["last_paths"][0]["free_slots"] == 0
+    assert failed["last_paths"][0]["connected"] is False
+    assert failed["longest_seconds"] is not None
+    assert found["connectable_scanners"] >= 1
+    assert found["paths"][0]["rssi"] == -60
+    assert download["entry"] == {"state": "loaded", "available": True}
+
+    # Everything in it can be posted in public
+    text = json.dumps(download).lower()
+    for private in (MAC, PROXY, "11:22:33", "aa:bb:cc", "my proxy", "secret"):
+        assert private.lower() not in text
+    assert "easytouch1234" not in text
+
+
+async def test_history_survives_a_failed_setup(hass, radio, start) -> None:
+    """The download helps when the thermostat could not be set up at all."""
+    await start(zone_status())
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    radio.failures = ["password"] * 100
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    diagnostics = importlib.import_module(f"{PACKAGE}.diagnostics")
+    download = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+    assert download["entry"] == {"state": "setup_retry", "available": False}
+    steps = [result["step"] for result in download["bluetooth"]["history"]]
+    assert steps[:2] == ["update", "login"]
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_history_never_disturbs_an_exchange(hass, radio, start) -> None:
+    """A problem while recording doesn't make an update fail."""
+    with patch(
+        f"{PACKAGE}.history.async_scanner_devices_by_address", side_effect=RuntimeError
+    ):
+        await start(zone_status())
+    assert radio.take_log() == update(configs=(0,))
 
 
 async def test_gives_up(hass, radio, start) -> None:

@@ -19,6 +19,7 @@ from homeassistant.helpers.update_coordinator import (
     UpdateFailed,
 )
 
+from .history import async_get_history
 from .micro_air_easytouch.parser import (
     MAX_CONNECT_ATTEMPTS,
     MicroAirEasyTouchBluetoothDeviceData,
@@ -64,6 +65,7 @@ class MicroAirEasyTouchCoordinator(DataUpdateCoordinator[dict]):
         self.thermostat = MicroAirEasyTouchBluetoothDeviceData(
             password=entry.data.get(CONF_PASSWORD), email=entry.data.get(CONF_USERNAME)
         )
+        self.thermostat.record = async_get_history(hass, self.address).add
         self.thermostat.max_connect_attempts = SETUP_CONNECT_ATTEMPTS
         self.thermostat.register_callback(self.async_update_listeners)
         self._timeout: int | None = SETUP_TIMEOUT_SECONDS
@@ -105,7 +107,7 @@ class MicroAirEasyTouchCoordinator(DataUpdateCoordinator[dict]):
         ble_device = async_ble_device_from_address(self.hass, self.address)
         if not ble_device:
             self.thermostat.mark_unavailable()
-            self.thermostat.failures["find", "NotHeard"] += 1
+            self.thermostat.count_failure("find", "NotHeard")
             # The oldest supported version can't translate the text of UpdateFailed
             raise UpdateFailed(
                 f"Home Assistant can't reach the thermostat {self.address} over Bluetooth"
@@ -116,11 +118,13 @@ class MicroAirEasyTouchCoordinator(DataUpdateCoordinator[dict]):
     async def _async_read(self, ble_device: BLEDevice, zone: int) -> dict:
         """Read everything on one connection."""
         status = None
-        with suppress(TimeoutError):
+        try:
             async with asyncio.timeout(self._timeout):
                 status = await self.thermostat.get_zone_status(
                     self.hass, ble_device, zone, max_age=STATE_MAX_AGE_SECONDS
                 )
+        except TimeoutError:
+            self.thermostat.count_failure("update", "SetupTimeout")
         if self.thermostat.paused:
             # Paused while this was reading
             self.thermostat.mark_unavailable()
