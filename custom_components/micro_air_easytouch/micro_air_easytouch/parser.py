@@ -503,6 +503,7 @@ class MicroAirEasyTouchBluetoothDeviceData:
                 await asyncio.sleep(2)
             if not self._client.services:
                 _LOGGER.error("No services available after connecting")
+                self.count_failure("connect", "NoServices", self._connect_seconds)
                 return False
             return self._client
         except Exception as e:
@@ -863,6 +864,7 @@ class MicroAirEasyTouchBluetoothDeviceData:
                 time.monotonic() - self._last_status_time,
             )
             return self.current_state
+        failures = self.failures.total()
         try:
             message = {
                 "Type": "Get Status",
@@ -890,12 +892,16 @@ class MicroAirEasyTouchBluetoothDeviceData:
                     "Device returned no usable zone data for zone %s", zone
                 )
                 self.count_failure("update", "NoStatus")
+            elif self.failures.total() == failures and not self.paused:
+                self.count_failure("update", "NoReply")
             # The next read starts over on a new connection
             await self._disconnect_locked()
             self.mark_unavailable()
             return None
         except Exception as e:
             _LOGGER.error("Failed to get zone status for zone %s: %s", zone, str(e))
+            if self.failures.total() == failures:
+                self.count_failure("update", e)
             # The next read starts over on a new connection
             await self._disconnect_locked()
             self.mark_unavailable()

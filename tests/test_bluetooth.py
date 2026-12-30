@@ -1082,10 +1082,34 @@ async def test_failures_in_diagnostics(hass, radio, start, monkeypatch) -> None:
     }
 
 
-async def test_history_in_diagnostics(hass, radio, start, monkeypatch) -> None:
+@pytest.mark.parametrize(
+    ("reply", "error"),
+    [(b"", "NoReply"), (b"\xff", "UnicodeDecodeError"), (b"{}", "NoStatus")],
+)
+async def test_unusable_reply_in_history(hass, radio, start, reply, error) -> None:
+    """A reply without a status is recorded once, whatever is wrong with it."""
+    await start(zone_status())
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    coordinator = entry.runtime_data
+    read = RadioClient.read_gatt_char
+
+    async def _read(self: Any, characteristic: Any, **kwargs: Any) -> bytearray:
+        answer = await read(self, characteristic, **kwargs)
+        return answer if answer == radio.login_answer else bytearray(reply)
+
+    coordinator.thermostat._last_status_time = float("-inf")
+    with patch.object(RadioClient, "read_gatt_char", _read):
+        await coordinator.async_refresh()
+    assert not coordinator.last_update_success
+    assert coordinator.thermostat.failures == {("update", error): 1}
+
+
+# Older versions of Home Assistant have the address of a proxy's device as a number
+@pytest.mark.parametrize("held", [MAC, int(MAC.replace(":", ""), 16)])
+async def test_history_in_diagnostics(hass, radio, start, monkeypatch, held) -> None:
     """The download shows what happened in order, and on which path."""
     monkeypatch.setattr(bleak_retry_connector, "calculate_backoff_time", lambda _: 0)
-    slots = SimpleNamespace(slots=3, free=1, allocated=[MAC, "11:22:33:44:55:66"])
+    slots = SimpleNamespace(slots=3, free=1, allocated=[held, "11:22:33:44:55:66"])
     radio.proxy.slots = slots
     await start(zone_status())
     (entry,) = hass.config_entries.async_entries(DOMAIN)
@@ -1102,7 +1126,7 @@ async def test_history_in_diagnostics(hass, radio, start, monkeypatch) -> None:
     for _ in range(2):
         radio.failures = ["connect"] * 7
         await refresh()
-    slots.allocated = [MAC]
+    slots.allocated = [held]
     await refresh()
 
     diagnostics = importlib.import_module(f"{PACKAGE}.diagnostics")

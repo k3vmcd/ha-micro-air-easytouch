@@ -111,7 +111,7 @@ class ConnectionHistory:
                 path["slots"] = slots.slots
                 path["free_slots"] = slots.free
                 # Also true for an old connection that a proxy still holds
-                path["connected"] = self._address in slots.allocated
+                path["connected"] = self._address in map(_address, slots.allocated)
             paths.append(path)
         return paths
 
@@ -133,6 +133,13 @@ class ConnectionHistory:
             }
             for entry in self._entries
         ]
+
+
+def _address(allocated: str | int) -> str:
+    """Return a connected device's address. Older proxy support has a number."""
+    if isinstance(allocated, str):
+        return allocated
+    return ":".join(f"{byte:02X}" for byte in allocated.to_bytes(6, "big"))
 
 
 def _known_text(error: Exception | str | None) -> str | None:
