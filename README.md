@@ -1,6 +1,6 @@
 [![GitHub Release](https://img.shields.io/github/release/k3vmcd/ha-micro-air-easytouch.svg?style=flat-square)](https://github.com/k3vmcd/ha-micro-air-easytouch/releases)
 [![License](https://img.shields.io/github/license/k3vmcd/ha-micro-air-easytouch.svg?style=flat-square)](LICENSE)
-[![hacs](https://img.shields.io/badge/HACS-Custom-orange.svg?style=flat-square)](https://hacs.xyz)
+[![Home Assistant Marketplace](https://img.shields.io/badge/Home%20Assistant-Marketplace-41BDF5.svg?style=flat-square)](https://www.home-assistant.io/integrations/marketplace/)
 
 # ha-micro-air-easytouch
 
@@ -61,25 +61,19 @@ If yours works, please [report it](https://github.com/k3vmcd/ha-micro-air-easyto
 
 ### Option 1: Marketplace (Home Assistant 2026.11 or newer)
 
-This repository is not in the Marketplace catalog yet, so add it from its link:
-
 1. In Home Assistant, go to **Settings > Marketplace**
-2. In the upper-right corner, select **Add from link**. If Home Assistant asks you to connect a GitHub account, follow its steps.
-3. Enter `https://github.com/k3vmcd/ha-micro-air-easytouch` and select **Add**
-4. Open **Micro-Air EasyTouch Thermostat** in the list and select **Install**
-5. If Home Assistant asks for a restart, restart it
+2. Search for **EasyTouch**, and open **Micro-Air EasyTouch Thermostat** by k3vmcd
+3. Select **Install**
+4. If Home Assistant asks for a restart, restart it
+
+You can also [open it in your Marketplace](https://my.home-assistant.io/redirect/marketplace_repository/?owner=k3vmcd&repository=ha-micro-air-easytouch&category=integration) directly.
 
 ### Option 2: HACS (Home Assistant older than 2026.11)
 
-Add this repository to HACS as a custom repository:
-
 1. In Home Assistant, open **HACS**
-2. Click the three-dot menu in the top right corner and choose **Custom repositories**
-3. Add the repository URL: `https://github.com/k3vmcd/ha-micro-air-easytouch`
-4. Set **Type** to **Integration** (required, otherwise HACS reports the repository as invalid)
-5. Click **Add**
-6. Find **Micro-Air EasyTouch Thermostat** in HACS and click **Download**
-7. Restart Home Assistant
+2. Search for **EasyTouch**, and open **Micro-Air EasyTouch Thermostat** by k3vmcd
+3. Click **Download**
+4. Restart Home Assistant
 
 ### Option 3: Manual installation
 
@@ -166,9 +160,6 @@ The thermostat itself refused it. If the password is right, for example after yo
 
 **"Invalid auth" during setup**
 Version 0.3.0 and older always show this when you choose **Add Integration**, even with the right password. Update, or set up the thermostat from its discovery notification instead.
-
-**HACS says the repository is invalid**
-Make sure **Integration** is selected as the type when you add the custom repository. This is the most common cause of that error.
 
 **The integration can't find or connect to the device**
 Your Bluetooth adapter or proxy must support active connections, see Requirements above. A passive-only adapter can see the device advertise but can't complete the connection this integration needs.
