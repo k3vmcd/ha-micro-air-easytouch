@@ -209,6 +209,11 @@ class MicroAirEasyTouchBluetoothDeviceData:
         self.current_state: dict = {}
         # How often each step failed, by kind of error, for the diagnostics
         self.failures: Counter[tuple[str, str]] = Counter()
+        # Called with a step, its error or None, and how long connecting took
+        self.record: Callable[[str, Exception | str | None, float | None], None] = (
+            lambda *_: None
+        )
+        self._connect_seconds: float | None = None
         self._last_status_time: float = float("-inf")
         self._last_change_time: float = float("-inf")
         self._next_read_time: float = float("-inf")
@@ -260,9 +265,13 @@ class MicroAirEasyTouchBluetoothDeviceData:
             self.available = False
             self._notify_callbacks()
 
-    def _count_failure(self, step: str, error: Exception) -> None:
+    def count_failure(
+        self, step: str, error: Exception | str, seconds: float | None = None
+    ) -> None:
         """Count a failed step. The error's text can hold an address, so skip it."""
-        self.failures[step, type(error).__name__] += 1
+        name = error if isinstance(error, str) else type(error).__name__
+        self.failures[step, name] += 1
+        self.record(step, error, seconds)
 
     def _notify_callbacks(self) -> None:
         """Notify all registered callbacks that state has been updated."""
@@ -478,6 +487,7 @@ class MicroAirEasyTouchBluetoothDeviceData:
     async def _connect_to_device(self, ble_device: BLEDevice):
         """Connect to the device with retries."""
         self.login_accepted = None
+        started = time.monotonic()
         try:
             self._client = await establish_connection(
                 BleakClientWithServiceCache,
@@ -488,14 +498,16 @@ class MicroAirEasyTouchBluetoothDeviceData:
                 max_attempts=self.max_connect_attempts,
                 timeout=20.0,
             )
+            self._connect_seconds = time.monotonic() - started
             if not self._client.services:
                 await asyncio.sleep(2)
             if not self._client.services:
                 _LOGGER.error("No services available after connecting")
+                self.count_failure("connect", "NoServices", self._connect_seconds)
                 return False
             return self._client
         except Exception as e:
-            self._count_failure("connect", e)
+            self.count_failure("connect", e, time.monotonic() - started)
             _LOGGER.error("Connection error: %s", str(e))
             raise
 
@@ -518,7 +530,7 @@ class MicroAirEasyTouchBluetoothDeviceData:
                 await self._write_password(password_bytes)
                 await self._read_login_answer()
             except Exception as e:
-                self._count_failure("login", e)
+                self.count_failure("login", e)
                 raise
             _LOGGER.debug("Authentication sent successfully")
             return True
@@ -543,7 +555,7 @@ class MicroAirEasyTouchBluetoothDeviceData:
         except BleakError as e:
             if not self._client.is_connected:
                 raise
-            self._count_failure("login", e)
+            self.count_failure("login", e)
             _LOGGER.debug("Sending the password again after an error: %s", e)
         await asyncio.sleep(LOGIN_RETRY_SECONDS)
         await self._client.write_gatt_char(
@@ -564,7 +576,7 @@ class MicroAirEasyTouchBluetoothDeviceData:
             self.login_accepted = True
         elif b"Invalid" in answer:
             self.login_accepted = False
-            self.failures["login", "Refused"] += 1
+            self.count_failure("login", "Refused")
             _LOGGER.error("The thermostat did not accept the password")
 
     async def check_login(self, ble_device: BLEDevice) -> bool | None:
@@ -599,7 +611,7 @@ class MicroAirEasyTouchBluetoothDeviceData:
                 try:
                     await self._client.write_gatt_char(uuid, data, response=True)
                 except Exception as e:
-                    self._count_failure("command", e)
+                    self.count_failure("command", e)
                     raise
                 self._adjust_operation_delay(hass, ble_device.address, "write")
                 return True
@@ -666,7 +678,7 @@ class MicroAirEasyTouchBluetoothDeviceData:
                 try:
                     result = await self._client.read_gatt_char(characteristic)
                 except Exception as e:
-                    self._count_failure("read", e)
+                    self.count_failure("read", e)
                     raise
                 self._adjust_operation_delay(hass, ble_device.address, "read")
                 return result
@@ -771,7 +783,7 @@ class MicroAirEasyTouchBluetoothDeviceData:
                 if "Error" in str(e) and "133" in str(e):
                     _LOGGER.info("Device is rebooting as expected")
                     return True
-                self._count_failure("command", e)
+                self.count_failure("command", e)
                 _LOGGER.error("Failed to send reboot command: %s", str(e))
                 self._increase_operation_delay(hass, ble_device.address, "write")
                 return False
@@ -852,6 +864,7 @@ class MicroAirEasyTouchBluetoothDeviceData:
                 time.monotonic() - self._last_status_time,
             )
             return self.current_state
+        failures = self.failures.total()
         try:
             message = {
                 "Type": "Get Status",
@@ -873,16 +886,22 @@ class MicroAirEasyTouchBluetoothDeviceData:
                     )
                     self.available = True
                     self._accept_status(decrypted["ALL"])
+                    self.record("update", None, self._connect_seconds)
                     return self.current_state
                 _LOGGER.warning(
                     "Device returned no usable zone data for zone %s", zone
                 )
+                self.count_failure("update", "NoStatus")
+            elif self.failures.total() == failures and not self.paused:
+                self.count_failure("update", "NoReply")
             # The next read starts over on a new connection
             await self._disconnect_locked()
             self.mark_unavailable()
             return None
         except Exception as e:
             _LOGGER.error("Failed to get zone status for zone %s: %s", zone, str(e))
+            if self.failures.total() == failures:
+                self.count_failure("update", e)
             # The next read starts over on a new connection
             await self._disconnect_locked()
             self.mark_unavailable()

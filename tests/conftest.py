@@ -128,6 +128,12 @@ def thermostat() -> Iterator[FakeThermostat]:
                         return_value=MagicMock(address=MAC),
                     )
                 )
+        # There is no Bluetooth to look at either
+        for name, value in (
+            ("history.async_scanner_devices_by_address", []),
+            ("diagnostics.async_scanner_count", 0),
+        ):
+            stack.enter_context(patch(f"{PACKAGE}.{name}", return_value=value))
         # The fake answers with the new values at once
         stack.enter_context(
             patch(f"{PACKAGE}.{DOMAIN}.parser.CHANGE_SETTLE_SECONDS", 0)
